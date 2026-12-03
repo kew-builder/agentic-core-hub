@@ -1,0 +1,32 @@
+# {{ project_name }} — architecture
+
+## Shape
+
+```
+              ┌──────────────────────────────┐
+{% if include_frontend %}  Browser ──▶ │ frontend/ (Angular)          │
+              └──────────────┬───────────────┘
+                             │ HTTPS + JWT (generated client from OpenAPI)
+{% endif %}              ┌──────────────▼───────────────┐
+              │ {{ dotnet_namespace }}.Api   │  endpoints, auth, ProblemDetails
+              ├──────────────────────────────┤
+              │ {{ dotnet_namespace }}.Application │  use cases, validation, ports
+              ├──────────────────────────────┤
+              │ {{ dotnet_namespace }}.Domain │  entities, rules (no dependencies)
+              └──────────────▲───────────────┘
+                             │ implements ports
+              ┌──────────────┴───────────────┐
+              │ {{ dotnet_namespace }}.Infrastructure │  EF Core → SQL Server{% if use_redis %}, Redis cache{% endif %}
+              └──────────────────────────────┘
+```
+
+Dependencies point inward. `ArchitectureTests` fail the build if they don't.
+
+## Why Clean Architecture here
+Business rules sit in a layer with no framework dependencies, so they are fast
+to unit-test and easy for an agent to change without touching HTTP or EF code.
+The cost is more files per feature; the `add-api-endpoint` skill makes that
+mechanical.
+
+## Key decisions
+See `adr/`. Add an ADR before changing anything in this file.
