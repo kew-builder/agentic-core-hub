@@ -1,0 +1,37 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+
+namespace {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
+
+/// <summary>
+/// Issues real signed JWTs that the Api validates through its normal JwtBearer
+/// configuration (the same mechanism `dotnet user-jwts` uses). Auth is tested, not bypassed.
+/// </summary>
+internal static class TestTokens
+{
+    private const string Issuer = "integration-tests";
+    private const string Audience = "{{ project_slug }}-api";
+    private static readonly byte[] Key = RandomNumberGenerator.GetBytes(32);
+
+    public static IReadOnlyDictionary<string, string> JwtSettings { get; } = new Dictionary<string, string>
+    {
+        ["Authentication:Schemes:Bearer:ValidIssuer"] = Issuer,
+        ["Authentication:Schemes:Bearer:ValidAudiences:0"] = Audience,
+        ["Authentication:Schemes:Bearer:SigningKeys:0:Issuer"] = Issuer,
+        ["Authentication:Schemes:Bearer:SigningKeys:0:Value"] = Convert.ToBase64String(Key),
+    };
+
+    public static string Create(string subject, DateTime? expires = null, byte[]? signingKey = null) =>
+        new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Issuer,
+            Audience = Audience,
+            Subject = new ClaimsIdentity([new Claim("sub", subject)]),
+            NotBefore = (expires ?? DateTime.UtcNow.AddMinutes(10)).AddMinutes(-20),
+            Expires = expires ?? DateTime.UtcNow.AddMinutes(10),
+            SigningCredentials = new SigningCredentials(
+                new SymmetricSecurityKey(signingKey ?? Key), SecurityAlgorithms.HmacSha256),
+        });
+}

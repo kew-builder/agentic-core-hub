@@ -42,5 +42,28 @@ jobs:
         env:
           GITHUB_TOKEN: {% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}
 
-  # backend / frontend / e2e / dependency-audit jobs are added with the stack
-  # code (hub phases 2-4).
+  backend:
+    runs-on: ubuntu-latest  # has Docker, needed by Testcontainers (SQL Server{% if use_redis %}, Redis{% endif %})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: backend/global.json
+          cache: true
+          cache-dependency-path: backend/**/*.csproj
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pre-pull SQL Server image
+        run: docker pull -q mcr.microsoft.com/mssql/server:2022-latest
+      - name: Verify backend (format, build + analyzers + NuGet audit, unit, architecture, integration, coverage)
+        run: node scripts/verify.mjs --scope=backend
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/TestResults/*.cobertura.xml
+          if-no-files-found: ignore
+
+  # frontend / e2e jobs are added with the Angular code (hub phase 3).

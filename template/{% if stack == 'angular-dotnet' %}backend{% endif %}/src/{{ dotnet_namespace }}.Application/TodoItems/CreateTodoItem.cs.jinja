@@ -1,0 +1,32 @@
+using FluentValidation;
+using {{ dotnet_namespace }}.Application.Abstractions;
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Domain.TodoItems;
+
+namespace {{ dotnet_namespace }}.Application.TodoItems;
+
+public sealed record CreateTodoItemCommand(string Title);
+
+public sealed class CreateTodoItemValidator : AbstractValidator<CreateTodoItemCommand>
+{
+    public CreateTodoItemValidator()
+    {
+        RuleFor(x => x.Title).NotEmpty().MaximumLength(TodoItem.TitleMaxLength);
+    }
+}
+
+public sealed class CreateTodoItemHandler(IAppDbContext db, ICurrentUser user)
+{
+    public async Task<Result<TodoItemDto>> HandleAsync(CreateTodoItemCommand command, CancellationToken ct)
+    {
+        var created = TodoItem.Create(user.UserId, command.Title);
+        if (!created.IsSuccess)
+        {
+            return created.Error!;
+        }
+
+        db.TodoItems.Add(created.Value);
+        await db.SaveChangesAsync(ct);
+        return TodoItemDto.From(created.Value);
+    }
+}

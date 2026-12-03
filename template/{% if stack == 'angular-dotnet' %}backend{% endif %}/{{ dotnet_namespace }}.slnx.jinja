@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/{{ dotnet_namespace }}.Domain/{{ dotnet_namespace }}.Domain.csproj" />
+    <Project Path="src/{{ dotnet_namespace }}.Application/{{ dotnet_namespace }}.Application.csproj" />
+    <Project Path="src/{{ dotnet_namespace }}.Infrastructure/{{ dotnet_namespace }}.Infrastructure.csproj" />
+    <Project Path="src/{{ dotnet_namespace }}.Api/{{ dotnet_namespace }}.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/{{ dotnet_namespace }}.UnitTests/{{ dotnet_namespace }}.UnitTests.csproj" />
+    <Project Path="tests/{{ dotnet_namespace }}.IntegrationTests/{{ dotnet_namespace }}.IntegrationTests.csproj" />
+    <Project Path="tests/{{ dotnet_namespace }}.ArchitectureTests/{{ dotnet_namespace }}.ArchitectureTests.csproj" />
+  </Folder>
+</Solution>

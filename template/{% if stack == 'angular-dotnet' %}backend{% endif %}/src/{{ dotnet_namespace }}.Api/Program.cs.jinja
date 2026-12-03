@@ -1,0 +1,57 @@
+using {{ dotnet_namespace }}.Api.Endpoints;
+using {{ dotnet_namespace }}.Api.Infrastructure;
+using {{ dotnet_namespace }}.Application;
+using {{ dotnet_namespace }}.Application.Abstractions;
+using {{ dotnet_namespace }}.Infrastructure;
+using {{ dotnet_namespace }}.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.EntityFrameworkCore;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddApplication();
+builder.Services.AddInfrastructure(builder.Configuration);
+
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddOpenApi();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
+
+// JWT bearer validated against an external identity provider. Settings come from
+// configuration section Authentication:Schemes:Bearer (Authority, ValidAudiences, ...).
+// Locally: `dotnet user-jwts create` writes a dev signing key and prints a token.
+builder.Services.AddAuthentication().AddJwtBearer(o => o.MapInboundClaims = false);
+
+// Secure by default: every endpoint needs an authenticated user unless it opts out
+// with AllowAnonymous().
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+
+var app = builder.Build();
+
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+app.UseAuthentication();
+app.UseAuthorization();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi().AllowAnonymous();
+
+    // Local convenience only. Deployed environments apply migrations in the release
+    // pipeline (migration bundle or SQL script) so app instances never race on schema.
+    using var scope = app.Services.CreateScope();
+    await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+}
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") }).AllowAnonymous();
+
+app.MapGroup("/api/v1").MapTodoItemEndpoints();
+
+await app.RunAsync();
+
+/// <summary>Entry point; public so integration tests can host the app.</summary>
+public partial class Program;

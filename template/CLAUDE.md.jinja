@@ -40,7 +40,11 @@ backend/src/
 ```
 
 - Dependency direction is enforced by `ArchitectureTests`. Don't fight it; fix the design.
-- Use cases are plain handler classes registered in DI. No MediatR (commercial licence since v13).
+- Use cases are plain `sealed` handler classes (`XxxHandler.HandleAsync`) registered in
+  `Application/DependencyInjection.cs`. No MediatR (commercial licence since v13).
+- Handlers use `IAppDbContext` (EF Core `DbSet`) directly; no repository-per-entity layer (ADR 0002).
+- Copy the shape of `TodoItems` (Domain → Application → Api → tests) for new features,
+  then delete the sample when the project has real features.
 - Business rules live in Domain/Application, never in endpoints or EF configurations.
 - Return results/domain errors from handlers; map to HTTP in Api. Don't throw for expected failures.
 
@@ -57,7 +61,9 @@ backend/src/
 ## 5. Database (SQL Server + EF Core)
 
 - Schema changes only via EF Core migrations, one migration per PR, named for intent
-  (`AddOrderCancellation`). Never hand-edit the database.
+  (`AddOrderCancellation`). Never hand-edit the database or a generated migration's logic.
+  From `backend/`: `dotnet tool restore` then
+  `dotnet ef migrations add <Name> -p src/{{ dotnet_namespace }}.Infrastructure -s src/{{ dotnet_namespace }}.Api -o Persistence/Migrations`.
 - Tables: PascalCase plural (EF default). Every table has `CreatedAt`, `UpdatedAt`
   (`datetime2`, UTC) and a `rowversion` column for optimistic concurrency.
 - Read queries: `AsNoTracking()` + projection (`Select`) to DTOs. No N+1: check generated SQL.
@@ -87,11 +93,15 @@ backend/src/
 {% if include_frontend %}| Component | `frontend/src/**/*.spec.ts` | Vitest + Angular testing utilities. Test behaviour, not implementation. |
 | E2E | `frontend/e2e/` | Playwright against docker compose. Only main user flows. |
 {% endif %}
+- xUnit v3 on Microsoft.Testing.Platform. Assertions with Shouldly.
+- Integration tests share one `ApiFactory` (containers start once per run). Isolate data by
+  using a new user per test (`factory.CreateClientFor()`), never by depending on test order.
+- Auth in tests uses real signed JWTs (`TestTokens`), never a fake auth handler.
 - Test names state behaviour: `Cancel_order_that_is_shipped_returns_409`.
 - Each acceptance criterion in the spec maps to at least one named test.
 - Assert outcomes (returned values, rows in DB, HTTP body), not that a mock was called.
 - Cover the failure paths: invalid input, unauthorised, not found, conflict.
-- Coverage minimum: {{ coverage_backend }}% lines on Domain + Application{% if include_frontend %}, {{ coverage_frontend }}% on frontend{% endif %}.
+- Coverage minimum: {{ coverage_backend }}% lines on Domain + Application (unit + integration runs merged){% if include_frontend %}, {{ coverage_frontend }}% on frontend{% endif %}.
 {% if include_frontend %}
 ## 8. Frontend (Angular)
 

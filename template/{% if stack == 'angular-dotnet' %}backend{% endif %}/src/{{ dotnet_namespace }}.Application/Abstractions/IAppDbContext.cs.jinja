@@ -1,0 +1,12 @@
+using {{ dotnet_namespace }}.Domain.TodoItems;
+using Microsoft.EntityFrameworkCore;
+
+namespace {{ dotnet_namespace }}.Application.Abstractions;
+
+/// <summary>Port to persistence. Implemented in Infrastructure.</summary>
+public interface IAppDbContext
+{
+    DbSet<TodoItem> TodoItems { get; }
+
+    Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+}
