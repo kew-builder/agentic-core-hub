@@ -1,0 +1,29 @@
+# CI for the hub itself: render the template with several answer sets and
+# check the generated project works (guards, hooks, verify, file validity).
+name: template-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  render-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+      - name: docker compose config is valid
+        run: |
+          copier copy --trust --defaults -d project_name="Ci Check" . /tmp/ci-check
+          cd /tmp/ci-check && MSSQL_SA_PASSWORD=x docker compose config -q
