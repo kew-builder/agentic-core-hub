@@ -3,30 +3,48 @@
 ## Shape
 
 ```
-              ┌──────────────────────────────┐
-{% if include_frontend %}  Browser ──▶ │ frontend/ (Angular)          │
-              └──────────────┬───────────────┘
-                             │ HTTPS + JWT (generated client from OpenAPI)
-{% endif %}              ┌──────────────▼───────────────┐
-              │ {{ dotnet_namespace }}.Api   │  endpoints, auth, ProblemDetails
-              ├──────────────────────────────┤
-              │ {{ dotnet_namespace }}.Application │  use cases, validation, ports
-              ├──────────────────────────────┤
-              │ {{ dotnet_namespace }}.Domain │  entities, rules (no dependencies)
-              └──────────────▲───────────────┘
-                             │ implements ports
-              ┌──────────────┴───────────────┐
-              │ {{ dotnet_namespace }}.Infrastructure │  EF Core → SQL Server{% if use_redis %}, Redis cache{% endif %}
-              └──────────────────────────────┘
+{% if include_frontend %}  Browser ── frontend/ (Angular, generated API client)
+              │ HTTPS + JWT
+              ▼
+{% endif %}  {{ dotnet_namespace }}.Api             endpoints, JWT auth, ProblemDetails, validation filter
+      │                         composition root (wires everything)
+      ▼
+  {{ dotnet_namespace }}.Application     use cases (handlers), validators, IAppDbContext, ICurrentUser
+      │
+      ▼
+  {{ dotnet_namespace }}.Domain          entities, rules, Result/Error (no dependencies)
+      ▲
+      │ implements IAppDbContext
+  {{ dotnet_namespace }}.Infrastructure  EF Core → SQL Server, migrations, HybridCache{% if use_redis %} (+ Redis){% endif %}, health checks
 ```
 
 Dependencies point inward. `ArchitectureTests` fail the build if they don't.
 
+## Request flow (example: POST /api/v1/todo-items)
+
+1. JwtBearer validates the token (issuer, audience, lifetime, signature). No token → 401.
+2. `ValidationFilter<CreateTodoItemCommand>` runs FluentValidation. Invalid → 422 `ValidationProblemDetails`.
+3. `CreateTodoItemHandler` builds the entity through `TodoItem.Create` (domain rules), saves via `IAppDbContext`.
+4. The handler returns `Result<TodoItemDto>`. The endpoint maps success → 201 + Location, `Error` → ProblemDetails
+   (Validation 422, NotFound 404, Conflict 409) via `ResultExtensions.ToProblem`.
+5. Anything unexpected → `GlobalExceptionHandler` → 500 ProblemDetails, logged; concurrency conflicts → 409.
+
+## Conventions worth knowing
+
+- **Expected failures are values, not exceptions.** Handlers return `Result`; exceptions mean bugs or outages.
+- **Ownership is part of every query.** Another user's resource returns 404, so ids cannot be probed.
+- **Audit + concurrency on every table.** `CreatedAt`/`UpdatedAt` set in `AppDbContext.SaveChangesAsync`;
+  `RowVersion` gives optimistic concurrency.
+- **Auth comes from an external IdP.** Production sets `Authentication:Schemes:Bearer:Authority`
+  and `ValidAudiences`. Locally, `dotnet user-jwts create` issues tokens.
+- **Migrations:** applied automatically only in Development. Deployments apply them in the
+  release pipeline (`dotnet ef migrations bundle` or `dotnet ef migrations script --idempotent`).
+
 ## Why Clean Architecture here
-Business rules sit in a layer with no framework dependencies, so they are fast
-to unit-test and easy for an agent to change without touching HTTP or EF code.
-The cost is more files per feature; the `add-api-endpoint` skill makes that
-mechanical.
+Business rules sit in a layer with no framework dependencies, so they are fast to
+unit-test and easy for an agent to change without touching HTTP or EF code. The cost
+is more files per feature; the `add-api-endpoint` skill and the `TodoItems` sample
+make that mechanical.
 
 ## Key decisions
 See `adr/`. Add an ADR before changing anything in this file.

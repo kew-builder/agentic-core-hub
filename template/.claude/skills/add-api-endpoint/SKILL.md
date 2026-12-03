@@ -10,19 +10,24 @@ Work inside-out, test-first. Run the named tests after each step.
 1. **Domain** (`*.Domain`): add/extend the entity or value object and its rules.
    Unit-test the rules (invariants, state transitions) first.
 2. **Application** (`*.Application/<Feature>/`):
-   - `XxxCommand` / `XxxQuery` record + `XxxHandler` class, registered in DI.
+   - `XxxCommand` / `XxxQuery` record + `sealed XxxHandler` class with `HandleAsync`,
+     registered in `Application/DependencyInjection.cs`. Copy the shape of `TodoItems/`.
    - `XxxValidator` (FluentValidation) for every input field.
-   - Handler returns a result or a domain error; it does not throw for expected failures.
-   - Unit-test the handler: success, each validation failure, not found, conflict, not owner.
+   - Handler returns `Result<T>` / a domain `Error`; it does not throw for expected failures.
+   - Filter by owner inside the query (`t.OwnerId == user.UserId`) so other users' data is a 404.
+   - Unit-test validators and domain rules. Handlers are tested through the API (step 5)
+     because their logic is mostly queries that only a real database proves.
 3. **Infrastructure**: EF configuration + migration if the schema changes:
-   `dotnet ef migrations add <Intent> -p src/*.Infrastructure -s src/*.Api`.
+   `dotnet ef migrations add <Intent> -p src/<Ns>.Infrastructure -s src/<Ns>.Api -o Persistence/Migrations`
+   (from `backend/`, after `dotnet tool restore`).
    Check the generated migration by eye: no unexpected drops or renames.
-4. **Api**: endpoint in `Endpoints/<Feature>Endpoints.cs`:
+4. **Api**: endpoint in `Endpoints/<Feature>Endpoints.cs` (copy `TodoItemEndpoints.cs`):
    - route `/api/v1/<plural-kebab>`, correct status codes (see CLAUDE.md §4),
-   - `.RequireAuthorization(<policy>)` or explicit `.AllowAnonymous()`,
-   - `.WithSummary()`, `.Produces<T>()`, `.ProducesValidationProblem()`, `.ProducesProblem()`.
-5. **Integration test** (`*.IntegrationTests`): real HTTP + real SQL Server via
-   the shared Testcontainers fixture. Cover: happy path, 401 without token, 403/404
+   - the fallback policy already requires auth; add a named policy for roles, or explicit `.AllowAnonymous()`,
+   - `.Validate<TCommand>()` for request bodies/query objects (→ 422), errors via `result.Error!.ToProblem()`,
+   - `.WithName()`, `.WithSummary()`, `.ProducesProblem()` for each error status.
+5. **Integration test** (`*.IntegrationTests`, copy `TodoItemsApiTests.cs`): real HTTP + real
+   SQL Server via the shared `ApiFactory`, a fresh user per test with `factory.CreateClientFor()`. Cover: happy path, 401 without token, 403/404
    for another user's resource (IDOR), 422 invalid input. Assert response body and
    DB state, not just status code.
 6. If the frontend exists, regenerate its API client: `cd frontend && npm run api:generate`.

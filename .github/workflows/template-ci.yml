@@ -27,3 +27,26 @@ jobs:
         run: |
           copier copy --trust --defaults -d project_name="Ci Check" . /tmp/ci-check
           cd /tmp/ci-check && MSSQL_SA_PASSWORD=x docker compose config -q
+
+  generated-project:
+    # Render the template with default answers and run the generated project's own
+    # full verify: format, build (analyzers + NuGet audit), unit, architecture,
+    # integration tests against real SQL Server, coverage gate.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: pip install -r requirements-dev.txt
+      - name: Render
+        run: copier copy --trust --defaults -d project_name="Acme Orders" . /tmp/acme
+      - name: Verify generated project
+        working-directory: /tmp/acme
+        run: node scripts/verify.mjs

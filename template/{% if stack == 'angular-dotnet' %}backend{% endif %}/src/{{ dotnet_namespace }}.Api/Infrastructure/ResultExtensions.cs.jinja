@@ -1,0 +1,24 @@
+using {{ dotnet_namespace }}.Domain.Common;
+
+namespace {{ dotnet_namespace }}.Api.Infrastructure;
+
+/// <summary>Maps expected errors to HTTP. The only place that knows both worlds.</summary>
+internal static class ResultExtensions
+{
+    public static IResult ToProblem(this Error error)
+    {
+        var status = error.Type switch
+        {
+            ErrorType.Validation => StatusCodes.Status422UnprocessableEntity,
+            ErrorType.NotFound => StatusCodes.Status404NotFound,
+            ErrorType.Conflict => StatusCodes.Status409Conflict,
+            ErrorType.Forbidden => StatusCodes.Status403Forbidden,
+            _ => StatusCodes.Status500InternalServerError,
+        };
+
+        return TypedResults.Problem(
+            statusCode: status,
+            title: error.Message,
+            extensions: new Dictionary<string, object?> { ["code"] = error.Code });
+    }
+}

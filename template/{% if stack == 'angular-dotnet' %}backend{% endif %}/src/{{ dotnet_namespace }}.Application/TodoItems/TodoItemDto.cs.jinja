@@ -1,0 +1,9 @@
+using {{ dotnet_namespace }}.Domain.TodoItems;
+
+namespace {{ dotnet_namespace }}.Application.TodoItems;
+
+public sealed record TodoItemDto(Guid Id, string Title, bool IsDone, DateTime CreatedAt, DateTime? CompletedAt)
+{
+    internal static TodoItemDto From(TodoItem item) =>
+        new(item.Id, item.Title, item.IsDone, item.CreatedAt, item.CompletedAt);
+}

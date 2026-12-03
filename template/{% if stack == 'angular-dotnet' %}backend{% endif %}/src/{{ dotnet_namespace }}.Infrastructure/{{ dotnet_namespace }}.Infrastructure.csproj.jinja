@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../{{ dotnet_namespace }}.Application/{{ dotnet_namespace }}.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" />
+{%- if use_redis %}
+    <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" />
+{%- endif %}
+  </ItemGroup>
+</Project>

@@ -1,0 +1,24 @@
+using {{ dotnet_namespace }}.Application.Abstractions;
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Domain.TodoItems;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Hybrid;
+
+namespace {{ dotnet_namespace }}.Application.TodoItems;
+
+public sealed class DeleteTodoItemHandler(IAppDbContext db, ICurrentUser user, HybridCache cache)
+{
+    public async Task<Result> HandleAsync(Guid id, CancellationToken ct)
+    {
+        var item = await db.TodoItems.SingleOrDefaultAsync(t => t.Id == id && t.OwnerId == user.UserId, ct);
+        if (item is null)
+        {
+            return TodoItemErrors.NotFound;
+        }
+
+        db.TodoItems.Remove(item);
+        await db.SaveChangesAsync(ct);
+        await cache.RemoveAsync(TodoItemCache.Key(user.UserId, id), ct);
+        return Result.Success();
+    }
+}
