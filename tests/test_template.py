@@ -1,0 +1,210 @@
+"""Render the template and check the generated project actually works.
+
+Run: pip install copier pytest pyyaml && pytest -q
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+from copier import run_copy
+
+HUB = Path(__file__).resolve().parents[1]
+BASE = {"project_name": "Acme Orders"}
+
+
+def render(tmp_path: Path, **data) -> Path:
+    dst = tmp_path / "proj"
+    run_copy(
+        str(HUB), dst, data={**BASE, **data}, defaults=True, unsafe=True,
+        quiet=True, vcs_ref="HEAD" if os.environ.get("HUB_USE_HEAD") else None,
+    )
+    return dst
+
+
+def node(script: Path, cwd: Path, stdin: dict | None = None, env: dict | None = None):
+    return subprocess.run(
+        ["node", str(script)], cwd=cwd, input=json.dumps(stdin) if stdin else "",
+        capture_output=True, text=True, env={**os.environ, **(env or {})},
+    )
+
+
+def git(cwd: Path, *args: str):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                   env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+
+
+@pytest.fixture
+def proj(tmp_path: Path) -> Path:
+    return render(tmp_path)
+
+
+# --- rendering ---------------------------------------------------------------
+
+def test_core_files_exist(proj: Path):
+    for rel in [
+        "CLAUDE.md", "README.md", ".copier-answers.yml", "quality.json",
+        ".claude/settings.json", ".claude/hooks/protect-files.mjs",
+        ".claude/skills/plan-from-spec/SKILL.md", ".claude/skills/add-angular-feature/SKILL.md",
+        ".github/workflows/ci.yml", ".github/pull_request_template.md", ".github/CODEOWNERS",
+        ".githooks/pre-push", "scripts/verify.mjs", "docker-compose.yml", ".env.example",
+        "docs/workflow.md", "docs/review-checklist.md", "docs/specs/_template.md",
+        "docs/adr/0001-agentic-workflow-and-guardrails.md", "docs/architecture.md",
+    ]:
+        assert (proj / rel).is_file(), rel
+
+
+def test_no_unrendered_jinja(proj: Path):
+    for f in proj.rglob("*"):
+        if f.is_file() and ".git" not in f.parts:
+            text = f.read_text(encoding="utf-8")
+            assert "{%" not in text, f
+            assert not re.search(r"(?<!\$)\{\{", text), f
+            assert not f.name.endswith(".jinja"), f
+
+
+def test_values_are_substituted(proj: Path):
+    claude = (proj / "CLAUDE.md").read_text()
+    assert "AcmeOrders.Domain" in claude
+    assert "SQL Server" in claude and "Postgres" not in claude
+    assert json.loads((proj / "quality.json").read_text()) == {"coverage": {"backend": 80, "frontend": 70}}
+    assert "@kew-builder" in (proj / ".github/CODEOWNERS").read_text()
+    assert "name: acme-orders" in (proj / "docker-compose.yml").read_text()
+
+
+def test_yaml_and_json_files_parse(proj: Path):
+    for f in [*proj.glob(".github/**/*.yml"), proj / "docker-compose.yml", proj / ".copier-answers.yml"]:
+        yaml.safe_load(f.read_text())
+    json.loads((proj / ".claude/settings.json").read_text())
+
+
+def test_optional_features_off_by_default(proj: Path):
+    assert not (proj / ".github/workflows/claude.yml").exists()
+    assert not (proj / ".github/workflows/codeql.yml").exists()
+
+
+def test_optional_features_on(tmp_path: Path):
+    p = render(tmp_path, enable_claude_action=True, enable_codeql=True)
+    claude_wf = yaml.safe_load((p / ".github/workflows/claude.yml").read_text())
+    assert "github.actor == 'kew-builder'" in claude_wf["jobs"]["claude"]["if"]
+    assert (p / ".github/workflows/codeql.yml").is_file()
+
+
+def test_backend_only(tmp_path: Path):
+    p = render(tmp_path, include_frontend=False, use_redis=False)
+    assert not (p / ".claude/skills/add-angular-feature").exists()
+    claude = (p / "CLAUDE.md").read_text()
+    assert "Angular" not in claude and "Redis" not in claude
+    assert "redis" not in (p / "docker-compose.yml").read_text()
+    assert "npm" not in (p / ".github/dependabot.yml").read_text()
+
+
+@pytest.mark.parametrize("answer", ["Bad Slug", "1abc"])
+def test_slug_validation(tmp_path: Path, answer: str):
+    with pytest.raises(Exception):
+        render(tmp_path, project_slug=answer)
+
+
+# --- guard hooks ---------------------------------------------------------------
+
+@pytest.mark.parametrize("path,blocked", [
+    (".github/workflows/ci.yml", True),
+    (".env", True),
+    ("quality.json", True),
+    ("scripts/verify.mjs", True),
+    (".claude/settings.json", True),
+    ("backend/tests/AcmeOrders.ArchitectureTests/LayerTests.cs", True),
+    ("backend/src/AcmeOrders.Domain/Order.cs", False),
+    (".env.example", False),
+    ("docs/specs/0001-x.md", False),
+])
+def test_protect_files_hook(proj: Path, path: str, blocked: bool):
+    r = node(proj / ".claude/hooks/protect-files.mjs", proj,
+             {"tool_input": {"file_path": str(proj / path)}}, {"CLAUDE_PROJECT_DIR": str(proj)})
+    assert r.returncode == (2 if blocked else 0), r.stderr
+
+
+@pytest.mark.parametrize("cmd,blocked", [
+    ("git push --no-verify origin feat/x", True),
+    ("git push -f origin feat/x", True),
+    ("git push origin main", True),
+    ("ALLOW_TEST_REMOVAL=1 node scripts/test-guard.mjs", True),
+    ("git config core.hooksPath /dev/null", True),
+    ("git push -u origin feat/x", False),
+    ("dotnet test", False),
+])
+def test_guard_bash_hook(proj: Path, cmd: str, blocked: bool):
+    r = node(proj / ".claude/hooks/guard-bash.mjs", proj, {"tool_input": {"command": cmd}})
+    assert r.returncode == (2 if blocked else 0), r.stderr
+
+
+# --- test-guard + verify -------------------------------------------------------
+
+@pytest.fixture
+def repo(proj: Path) -> Path:
+    (proj / "tests").mkdir()
+    (proj / "tests/OrderTests.cs").write_text("[Fact]\npublic void A() {}\n[Fact]\npublic void B() {}\n")
+    (proj / "app.spec.ts").write_text("it('works', () => {});\n")
+    git(proj, "init", "-q", "-b", "main")
+    git(proj, "add", "-A")
+    git(proj, "commit", "-qm", "init")
+    git(proj, "checkout", "-qb", "feat/x")
+    return proj
+
+
+def guard(repo: Path, **env):
+    return node(repo / "scripts/test-guard.mjs", repo, env={"GUARD_BASE": "main", **env})
+
+
+def test_guard_passes_clean_repo(repo: Path):
+    r = guard(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("file,content", [
+    ("tests/OrderTests.cs", '[Fact(Skip = "flaky")]\npublic void A() {}\n[Fact]\npublic void B() {}\n'),
+    ("app.spec.ts", "it.skip('works', () => {});\n"),
+    ("app.spec.ts", "fit('works', () => {});\n"),
+    ("tests/Db.cs", "[Fact]\nvoid C() { o.UseInMemoryDatabase(\"x\"); }\n"),
+])
+def test_guard_catches_cheating(repo: Path, file: str, content: str):
+    (repo / file).write_text(content)
+    git(repo, "add", "-A")
+    r = guard(repo)
+    assert r.returncode == 1, r.stdout + r.stderr
+
+
+def test_guard_catches_deleted_test_unless_labelled(repo: Path):
+    (repo / "tests/OrderTests.cs").write_text("[Fact]\npublic void A() {}\n")
+    assert guard(repo).returncode == 1
+    assert guard(repo, ALLOW_TEST_REMOVAL="1").returncode == 0
+
+
+def test_verify_passes_on_fresh_project(repo: Path):
+    r = node(repo / "scripts/verify.mjs", repo, env={"GUARD_BASE": "main"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "verify: PASSED" in r.stdout
+
+
+def test_coverage_gate_backend(proj: Path):
+    report = proj / "backend/TestResults/x/coverage.cobertura.xml"
+    report.parent.mkdir(parents=True)
+    report.write_text("""<coverage><packages>
+      <package name="AcmeOrders.Domain"><classes><class filename="a.cs"><lines>
+        <line number="1" hits="1"/><line number="2" hits="0"/><line number="3" hits="2"/><line number="4" hits="1"/>
+      </lines></class></classes></package>
+      <package name="AcmeOrders.Api"><classes><class filename="b.cs"><lines>
+        <line number="1" hits="0"/><line number="2" hits="0"/>
+      </lines></class></classes></package>
+    </packages></coverage>""")
+    gate = proj / "scripts/coverage-gate.mjs"
+    ok = subprocess.run(["node", str(gate), "backend", "75"], cwd=proj, capture_output=True, text=True)
+    bad = subprocess.run(["node", str(gate), "backend", "80"], cwd=proj, capture_output=True, text=True)
+    assert ok.returncode == 0, ok.stdout  # 3/4 = 75%, Api ignored
+    assert bad.returncode == 1, bad.stdout

@@ -1,0 +1,30 @@
+# {{ project_name }}
+
+Generated from [agentic-core-hub](https://github.com/kew-builder/agentic-core-hub).
+AI agents implement; humans specify and review. Start with `docs/workflow.md`.
+
+## Prerequisites
+- Docker (SQL Server{% if use_redis %} + Redis{% endif %} for dev; Testcontainers for integration tests)
+- .NET SDK {{ dotnet_version }}
+- Node.js 22+
+- Python + Copier (`pipx install copier`) to pull template updates
+
+## First run
+```sh
+node scripts/setup.mjs     # installs the pre-push verify gate (once per clone)
+cp .env.example .env       # set a strong local SA password
+docker compose up -d
+node scripts/verify.mjs    # everything green before you start
+```
+
+## Daily commands
+| Command | What |
+| --- | --- |
+| `node scripts/verify.mjs` | Full gate: guards, build, tests, coverage, integration{% if include_frontend %}, e2e{% endif %} |
+| `node scripts/verify.mjs --quick` | Same without integration{% if include_frontend %}/e2e{% endif %} (runs on pre-push) |
+| `copier update --trust` | Pull rule/CI updates from the hub (resolve conflicts like a git merge) |
+
+## Where things are
+- Agent rules: `CLAUDE.md` · skills: `.claude/skills/` · guard hooks: `.claude/hooks/`
+- Specs: `docs/specs/` · decisions: `docs/adr/` · review: `docs/review-checklist.md`
+- Coverage thresholds: `quality.json` (human-owned)

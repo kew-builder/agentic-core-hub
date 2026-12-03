@@ -1,0 +1,46 @@
+# CI gate. Same checks as `node scripts/verify.mjs`, plus secrets and dependency scans.
+# On GitHub Free + private repo this cannot block merges (no branch protection),
+# so the rule is: merge only when every job is green.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-{% raw %}${{ github.ref }}{% endraw %}
+  cancel-in-progress: true
+
+jobs:
+  test-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Guard against skipped, focused, faked or deleted tests
+        env:
+          GUARD_BASE: origin/{% raw %}${{ github.base_ref || 'main' }}{% endraw %}
+          ALLOW_TEST_REMOVAL: {% raw %}${{ contains(github.event.pull_request.labels.*.name, 'tests-removed-ok') && '1' || '0' }}{% endraw %}
+        run: node scripts/test-guard.mjs
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: {% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}
+
+  # backend / frontend / e2e / dependency-audit jobs are added with the stack
+  # code (hub phases 2-4).
