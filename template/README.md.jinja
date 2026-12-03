@@ -17,6 +17,19 @@ docker compose up -d
 node scripts/verify.mjs    # everything green before you start
 ```
 
+## Run the API locally
+```sh
+cd backend
+dotnet tool restore
+cd src/{{ dotnet_namespace }}.Api
+# connection string lives in user-secrets, never in appsettings (use the password from .env)
+dotnet user-secrets set "ConnectionStrings:Default" "Server=localhost,1433;Database={{ project_slug | replace('-', '_') }};User Id=sa;Password=<MSSQL_SA_PASSWORD>;TrustServerCertificate=True"
+dotnet user-jwts create --audience {{ project_slug }}-api   # prints a dev token
+dotnet run                                                  # http://localhost:5080, migrates the DB in Development
+curl -H "Authorization: Bearer <token>" http://localhost:5080/api/v1/todo-items
+```
+OpenAPI document (Development only): http://localhost:5080/openapi/v1.json
+
 ## Daily commands
 | Command | What |
 | --- | --- |

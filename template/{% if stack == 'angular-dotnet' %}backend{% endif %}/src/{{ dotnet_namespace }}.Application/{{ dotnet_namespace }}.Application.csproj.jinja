@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../{{ dotnet_namespace }}.Domain/{{ dotnet_namespace }}.Domain.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Pragmatic choice: use cases query through EF Core's DbSet (via IAppDbContext)
+         instead of a repository per entity. See docs/adr/0002. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
+  </ItemGroup>
+</Project>

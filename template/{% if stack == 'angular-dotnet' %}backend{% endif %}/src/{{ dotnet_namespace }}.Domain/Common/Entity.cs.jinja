@@ -1,0 +1,14 @@
+namespace {{ dotnet_namespace }}.Domain.Common;
+
+/// <summary>Base for aggregate roots. Audit fields are set by the persistence layer.</summary>
+public abstract class Entity
+{
+    public Guid Id { get; protected init; } = Guid.CreateVersion7();
+
+    public DateTime CreatedAt { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+
+    /// <summary>SQL Server rowversion for optimistic concurrency.</summary>
+    public byte[] RowVersion { get; set; } = [];
+}

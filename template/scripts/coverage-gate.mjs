@@ -13,13 +13,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [target, minArg] = process.argv.slice(2);
 const min = Number(minArg);
 
-function findFiles(dir, name, out = []) {
+function findFiles(dir, match, out = []) {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir)) {
     const p = path.join(dir, entry);
     if (statSync(p).isDirectory()) {
-      if (entry !== 'node_modules') findFiles(p, name, out);
-    } else if (entry === name) out.push(p);
+      if (entry !== 'node_modules') findFiles(p, match, out);
+    } else if (match(entry)) out.push(p);
   }
   return out;
 }
@@ -28,25 +28,28 @@ let covered = 0;
 let valid = 0;
 
 if (target === 'backend') {
-  // Cobertura from coverlet; merge all reports, keep only Domain/Application packages.
-  for (const file of findFiles(path.join(root, 'backend', 'TestResults'), 'coverage.cobertura.xml')) {
+  // Cobertura reports from Microsoft code coverage (one per test project run).
+  // Merge them per source line (max hits) so a line covered by unit OR integration
+  // tests counts once, and keep only the Domain/Application packages.
+  const lines = new Map();
+  const reports = findFiles(path.join(root, 'backend', 'TestResults'), (f) => f.endsWith('.cobertura.xml'));
+  for (const file of reports) {
     const xml = readFileSync(file, 'utf8');
-    for (const pkg of xml.matchAll(/<package\s+name="([^"]+)"[\s\S]*?<\/package>/g)) {
+    for (const pkg of xml.matchAll(/<package\s[^>]*name="([^"]+)"[^>]*>[\s\S]*?<\/package>/g)) {
       if (!/\.(Domain|Application)$/.test(pkg[1])) continue;
-      const seen = new Map();
-      for (const cls of pkg[0].matchAll(/<class\s[^>]*filename="([^"]+)"[\s\S]*?<\/class>/g)) {
+      for (const cls of pkg[0].matchAll(/<class\s[^>]*filename="([^"]+)"[^>]*>[\s\S]*?<\/class>/g)) {
         for (const line of cls[0].matchAll(/<line\s+number="(\d+)"\s+hits="(\d+)"/g)) {
           const key = `${cls[1]}:${line[1]}`;
-          seen.set(key, Math.max(seen.get(key) ?? 0, Number(line[2])));
+          lines.set(key, Math.max(lines.get(key) ?? 0, Number(line[2])));
         }
       }
-      valid += seen.size;
-      covered += [...seen.values()].filter((h) => h > 0).length;
     }
   }
+  valid = lines.size;
+  covered = [...lines.values()].filter((h) => h > 0).length;
 } else if (target === 'frontend') {
   // Istanbul json-summary from Vitest (--coverage.reporter=json-summary)
-  const [summary] = findFiles(path.join(root, 'frontend', 'coverage'), 'coverage-summary.json');
+  const [summary] = findFiles(path.join(root, 'frontend', 'coverage'), (f) => f === 'coverage-summary.json');
   if (summary) {
     const total = JSON.parse(readFileSync(summary, 'utf8')).total.lines;
     covered = total.covered;

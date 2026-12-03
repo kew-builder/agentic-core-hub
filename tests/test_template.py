@@ -56,6 +56,12 @@ def test_core_files_exist(proj: Path):
         ".githooks/pre-push", "scripts/verify.mjs", "docker-compose.yml", ".env.example",
         "docs/workflow.md", "docs/review-checklist.md", "docs/specs/_template.md",
         "docs/adr/0001-agentic-workflow-and-guardrails.md", "docs/architecture.md",
+        "docs/adr/0002-use-cases-query-ef-core-directly.md",
+        "backend/AcmeOrders.slnx", "backend/global.json", "backend/Directory.Packages.props",
+        "backend/src/AcmeOrders.Domain/TodoItems/TodoItem.cs",
+        "backend/src/AcmeOrders.Api/Program.cs",
+        "backend/tests/AcmeOrders.IntegrationTests/Infrastructure/ApiFactory.cs",
+        "backend/tests/AcmeOrders.ArchitectureTests/LayerTests.cs",
     ]:
         assert (proj / rel).is_file(), rel
 
@@ -103,6 +109,18 @@ def test_backend_only(tmp_path: Path):
     assert "Angular" not in claude and "Redis" not in claude
     assert "redis" not in (p / "docker-compose.yml").read_text()
     assert "npm" not in (p / ".github/dependabot.yml").read_text()
+    infra = (p / "backend/src/AcmeOrders.Infrastructure/AcmeOrders.Infrastructure.csproj").read_text()
+    assert "StackExchangeRedis" not in infra
+    assert "Testcontainers.Redis" not in (p / "backend/tests/AcmeOrders.IntegrationTests/AcmeOrders.IntegrationTests.csproj").read_text()
+
+
+def test_namespace_flows_into_paths_and_code(tmp_path: Path):
+    p = render(tmp_path, dotnet_namespace="Contoso.Billing")
+    program = p / "backend/src/Contoso.Billing.Api/Program.cs"
+    assert program.is_file()
+    assert "using Contoso.Billing.Application;" in program.read_text()
+    migration = next((p / "backend/src/Contoso.Billing.Infrastructure/Persistence/Migrations").glob("*_InitialCreate.cs"))
+    assert "namespace Contoso.Billing.Infrastructure" in migration.read_text()
 
 
 @pytest.mark.parametrize("answer", ["Bad Slug", "1abc"])
@@ -186,8 +204,10 @@ def test_guard_catches_deleted_test_unless_labelled(repo: Path):
     assert guard(repo, ALLOW_TEST_REMOVAL="1").returncode == 0
 
 
-def test_verify_passes_on_fresh_project(repo: Path):
-    r = node(repo / "scripts/verify.mjs", repo, env={"GUARD_BASE": "main"})
+def test_verify_guards_pass_on_fresh_project(repo: Path):
+    # Full verify (dotnet build/test) runs in template-ci's generated-project job.
+    r = subprocess.run(["node", "scripts/verify.mjs", "--scope=guards"], cwd=repo, capture_output=True,
+                       text=True, env={**os.environ, "GUARD_BASE": "main"})
     assert r.returncode == 0, r.stdout + r.stderr
     assert "verify: PASSED" in r.stdout
 

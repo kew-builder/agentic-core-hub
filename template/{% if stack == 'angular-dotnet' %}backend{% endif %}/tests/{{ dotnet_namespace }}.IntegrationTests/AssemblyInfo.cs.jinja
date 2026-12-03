@@ -1,0 +1,6 @@
+using {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
+
+// One SQL Server{% if use_redis %} + Redis{% endif %} for the whole test run (containers are slow to start).
+// Tests isolate data by using a fresh user id each, not by resetting the database.
+[assembly: AssemblyFixture(typeof(ApiFactory))]
+[assembly: Trait("Category", "Integration")]

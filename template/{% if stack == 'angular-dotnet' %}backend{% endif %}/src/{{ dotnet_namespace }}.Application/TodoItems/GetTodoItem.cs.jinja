@@ -1,0 +1,28 @@
+using {{ dotnet_namespace }}.Application.Abstractions;
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Domain.TodoItems;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Hybrid;
+
+namespace {{ dotnet_namespace }}.Application.TodoItems;
+
+public sealed class GetTodoItemHandler(IAppDbContext db, ICurrentUser user, HybridCache cache)
+{
+    public async Task<Result<TodoItemDto>> HandleAsync(Guid id, CancellationToken ct)
+    {
+        var ownerId = user.UserId;
+
+        // Owner filter in the query itself: another user's item is indistinguishable
+        // from a missing one (404, not 403), so ids cannot be probed.
+        var dto = await cache.GetOrCreateAsync(
+            TodoItemCache.Key(ownerId, id),
+            async token => await db.TodoItems
+                .AsNoTracking()
+                .Where(t => t.Id == id && t.OwnerId == ownerId)
+                .Select(t => new TodoItemDto(t.Id, t.Title, t.IsDone, t.CreatedAt, t.CompletedAt))
+                .SingleOrDefaultAsync(token),
+            cancellationToken: ct);
+
+        return dto is null ? TodoItemErrors.NotFound : dto;
+    }
+}

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <UserSecretsId>{{ project_slug }}-api</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../{{ dotnet_namespace }}.Application/{{ dotnet_namespace }}.Application.csproj" />
+    <ProjectReference Include="../{{ dotnet_namespace }}.Infrastructure/{{ dotnet_namespace }}.Infrastructure.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="{{ dotnet_namespace }}.IntegrationTests" />
+  </ItemGroup>
+</Project>

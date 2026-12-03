@@ -1,0 +1,68 @@
+using {{ dotnet_namespace }}.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Testcontainers.MsSql;
+{%- if use_redis %}
+using Testcontainers.Redis;
+{%- endif %}
+
+namespace {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
+
+/// <summary>
+/// Hosts the real Api against real SQL Server{% if use_redis %} and Redis{% endif %} in containers.
+/// No in-memory database, no mocked repositories: the same SQL, migrations and
+/// auth pipeline as production.
+/// </summary>
+public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+{
+    private readonly MsSqlContainer _sql = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
+{%- if use_redis %}
+    private readonly RedisContainer _redis = new RedisBuilder("redis:8-alpine").Build();
+{%- endif %}
+
+    public async ValueTask InitializeAsync()
+    {
+        await Task.WhenAll(_sql.StartAsync(){% if use_redis %}, _redis.StartAsync(){% endif %});
+
+        using var scope = Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+    }
+
+    /// <summary>A client authenticated as <paramref name="userId"/> (a new random user when null).</summary>
+    public HttpClient CreateClientFor(string? userId = null)
+    {
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", TestTokens.Create(userId ?? $"user-{Guid.NewGuid():N}"));
+        return client;
+    }
+
+    public async Task<T> WithDbAsync<T>(Func<AppDbContext, Task<T>> query)
+    {
+        using var scope = Services.CreateScope();
+        return await query(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+        builder.UseSetting("ConnectionStrings:Default", _sql.GetConnectionString());
+{%- if use_redis %}
+        builder.UseSetting("ConnectionStrings:Redis", _redis.GetConnectionString());
+{%- endif %}
+        foreach (var (key, value) in TestTokens.JwtSettings)
+        {
+            builder.UseSetting(key, value);
+        }
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        await _sql.DisposeAsync();
+{%- if use_redis %}
+        await _redis.DisposeAsync();
+{%- endif %}
+    }
+}
