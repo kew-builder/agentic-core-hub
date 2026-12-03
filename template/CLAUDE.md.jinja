@@ -1,0 +1,119 @@
+# {{ project_name }} — rules for AI agents
+
+You are working in a repo where AI agents do most of the implementation and a
+human ({{ github_owner }}) writes specs, makes architecture calls, and reviews PRs.
+These rules are hard requirements. CI enforces most of them; if CI and this file
+disagree, stop and ask.
+
+Stack: ASP.NET Core {{ dotnet_version }} Web API (Clean Architecture, EF Core,
+SQL Server{% if use_redis %}, Redis{% endif %}, xUnit){% if include_frontend %} + Angular (standalone, signals, Vitest, Playwright){% endif %}.
+
+## 1. Workflow (mandatory)
+
+1. Read the spec in `docs/specs/` and any ADR in `docs/adr/` it touches.
+   No spec or unclear acceptance criteria → ask; do not guess requirements.
+2. Plan: list small steps, each with how it will be verified.
+3. Per step: write a failing test first, then the code that makes it pass.
+4. Before opening a PR run `node scripts/verify.mjs`. It must exit 0.
+   Paste its summary into the PR body. Never open a PR on a red verify.
+5. If the same failure survives 3 fix attempts, stop. Write what you tried and
+   what you suspect in the PR/issue instead of continuing to guess.
+
+## 2. Never do this
+
+- Delete, skip, or weaken a test to make the build green
+  (`Skip =`, `[Fact(Skip…)]`, `.skip(`, `xit(`, `fit(`, `fdescribe(`, commenting asserts out).
+- Lower a coverage threshold, edit `.github/workflows/`, or `git push --no-verify`.
+- Hardcode secrets, connection strings, or tokens anywhere, including tests.
+- Mock the database in integration tests or use the EF Core InMemory provider.
+- Add a package without stating why in the PR body.
+- Change files outside the task's scope ("while I was here" refactors).
+
+## 3. Architecture (.NET)
+
+```
+backend/src/
+  {{ dotnet_namespace }}.Domain          entities, value objects, domain errors. References nothing.
+  {{ dotnet_namespace }}.Application     use cases (commands/queries + handlers), validators, interfaces. → Domain
+  {{ dotnet_namespace }}.Infrastructure  EF Core DbContext, migrations, external services. → Application
+  {{ dotnet_namespace }}.Api             minimal API endpoints, auth, DI wiring. → Application, Infrastructure
+```
+
+- Dependency direction is enforced by `ArchitectureTests`. Don't fight it; fix the design.
+- Use cases are plain handler classes registered in DI. No MediatR (commercial licence since v13).
+- Business rules live in Domain/Application, never in endpoints or EF configurations.
+- Return results/domain errors from handlers; map to HTTP in Api. Don't throw for expected failures.
+
+## 4. REST API
+
+- Routes: `/api/v1/<plural-kebab-noun>` e.g. `/api/v1/order-items/{id}`.
+- Status codes: 200 read, 201 + `Location` create, 204 delete/no body, 400 malformed,
+  401/403 auth, 404 missing, 409 conflict, 422 validation.
+- Every error body is `ProblemDetails` (RFC 9457). Validation errors use `ValidationProblemDetails`.
+- Lists are paginated: `?page=1&pageSize=20`, `pageSize` max 100; response has `items`, `page`, `pageSize`, `totalCount`.
+- Every endpoint has OpenAPI summary, response types, and an explicit auth policy.
+- Breaking changes to an existing route need a new version or the `breaking` PR label.
+
+## 5. Database (SQL Server + EF Core)
+
+- Schema changes only via EF Core migrations, one migration per PR, named for intent
+  (`AddOrderCancellation`). Never hand-edit the database.
+- Tables: PascalCase plural (EF default). Every table has `CreatedAt`, `UpdatedAt`
+  (`datetime2`, UTC) and a `rowversion` column for optimistic concurrency.
+- Read queries: `AsNoTracking()` + projection (`Select`) to DTOs. No N+1: check generated SQL.
+- No string-concatenated SQL. `FromSql` with interpolation (parameterised) only when LINQ can't.
+- Destructive migrations (drop/rename column) need an ADR and a two-step rollout.
+
+## 6. Security
+
+- Secrets: `dotnet user-secrets` locally, environment variables in deployed envs.
+  `.env` is git-ignored; only `.env.example` with placeholders is committed.
+- AuthN: JWT bearer validating issuer, audience, lifetime and signing key. Tokens come
+  from an external identity provider; do not build login/password storage.
+- AuthZ: a fallback policy requires an authenticated user on every endpoint.
+  Public endpoints must say `.AllowAnonymous()` explicitly.
+- Check resource ownership on every read/write by id (prevent IDOR). Write a test for it.
+- Validate every request with FluentValidation before it reaches a handler.
+{% if include_frontend %}- Angular: never `bypassSecurityTrust*`; never bind user data to `[innerHTML]`.
+{% endif %}- Log no secrets, tokens, or personal data.
+
+## 7. Tests
+
+| Kind | Where | Rules |
+| --- | --- | --- |
+| Unit | `backend/tests/*.UnitTests` | Domain + handlers. Fakes only for things outside the process. |
+| Integration | `backend/tests/*.IntegrationTests` | Real HTTP via `WebApplicationFactory`, real SQL Server{% if use_redis %}/Redis{% endif %} via Testcontainers. |
+| Architecture | `backend/tests/*.ArchitectureTests` | Layer rules. Do not edit to make code pass. |
+{% if include_frontend %}| Component | `frontend/src/**/*.spec.ts` | Vitest + Angular testing utilities. Test behaviour, not implementation. |
+| E2E | `frontend/e2e/` | Playwright against docker compose. Only main user flows. |
+{% endif %}
+- Test names state behaviour: `Cancel_order_that_is_shipped_returns_409`.
+- Each acceptance criterion in the spec maps to at least one named test.
+- Assert outcomes (returned values, rows in DB, HTTP body), not that a mock was called.
+- Cover the failure paths: invalid input, unauthorised, not found, conflict.
+- Coverage minimum: {{ coverage_backend }}% lines on Domain + Application{% if include_frontend %}, {{ coverage_frontend }}% on frontend{% endif %}.
+{% if include_frontend %}
+## 8. Frontend (Angular)
+
+- Standalone components, signals for state, `ChangeDetectionStrategy.OnPush`.
+- Typed reactive forms. No `any`.
+- API client is generated from the backend OpenAPI document (`npm run api:generate`);
+  never hand-write DTOs that mirror backend types.
+- Feature folders: `src/app/features/<feature>/`. Shared UI in `src/app/shared/`.
+{% endif %}
+## 9. Commits and PRs
+
+- Conventional Commits: `feat(api): add order cancel endpoint`, `fix(web): …`, `test: …`,
+  `refactor: …`, `chore(deps): …`. One logical change per commit.
+- Branch: `feat/<short-topic>` or `fix/<short-topic>`.
+- PR ≤ ~400 changed lines excluding generated files/migrations. Bigger → split.
+- PR body follows `.github/pull_request_template.md` completely, including the verify output.
+
+## 10. Where things are
+
+- How the human/agent loop works: `docs/workflow.md`
+- Architecture overview: `docs/architecture.md`; decisions: `docs/adr/`
+- Spec template: `docs/specs/_template.md`
+- What the reviewer checks: `docs/review-checklist.md`
+- Repeatable procedures: `.claude/skills/` (plan-from-spec, add-api-endpoint,
+  {% if include_frontend %}add-angular-feature, {% endif %}fix-bug, open-pr)

@@ -1,0 +1,104 @@
+# agentic-core-hub — Copier template
+# Create:  copier copy --trust gh:kew-builder/agentic-core-hub my-app
+# Update:  cd my-app && copier update --trust
+#
+# Rationale: Copier (not `dotnet new`) because `copier update` can re-apply
+# template changes to existing projects with a 3-way merge. Rules and CI evolve;
+# projects should not drift.
+
+_min_copier_version: "9.4.0"
+_subdirectory: template
+_answers_file: .copier-answers.yml
+_templates_suffix: .jinja
+
+_message_after_copy: |
+  Project "{{ project_name }}" created.
+
+  Next steps:
+    cd {{ _copier_conf.dst_path }}
+    cp .env.example .env      # then set real local secrets
+    docker compose up -d
+
+  (git repo + pre-push gate were set up automatically.
+   If you copied without --trust, run: git init -b main && node scripts/setup.mjs)
+
+  Read docs/workflow.md for the spec -> agent -> review loop.
+
+_tasks:
+  - command: git init -q -b main
+    when: "{{ _copier_operation == 'copy' }}"
+  - command: node scripts/setup.mjs
+    when: "{{ _copier_operation == 'copy' }}"
+
+# --- Questions -------------------------------------------------------------
+
+project_name:
+  type: str
+  help: Human-readable project name (e.g. "Acme Orders")
+  validator: "{% if not project_name.strip() %}Required{% endif %}"
+
+project_slug:
+  type: str
+  help: Folder / repo / container name (kebab-case)
+  default: "{{ project_name | lower | replace(' ', '-') }}"
+  validator: >-
+    {% if not (project_slug | regex_search('^[a-z][a-z0-9-]*$')) %}Use kebab-case: a-z, 0-9, -{% endif %}
+
+dotnet_namespace:
+  type: str
+  help: Root .NET namespace / solution name (PascalCase, dots allowed)
+  default: "{{ project_name | title | replace(' ', '') | replace('-', '') }}"
+  validator: >-
+    {% if not (dotnet_namespace | regex_search('^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$')) %}Use PascalCase, e.g. Acme.Orders{% endif %}
+
+stack:
+  type: str
+  help: Technology stack
+  choices:
+    Angular + ASP.NET Core: angular-dotnet
+  default: angular-dotnet
+
+dotnet_version:
+  type: str
+  help: .NET target (LTS only)
+  choices:
+    - "10.0"
+  default: "10.0"
+
+include_frontend:
+  type: bool
+  help: Include the Angular frontend?
+  default: true
+
+use_redis:
+  type: bool
+  help: Include Redis (cache) in docker-compose and integration tests?
+  default: true
+
+coverage_backend:
+  type: int
+  help: Minimum line coverage % for Domain + Application (CI fails below)
+  default: 80
+  validator: "{% if coverage_backend < 0 or coverage_backend > 100 %}0-100{% endif %}"
+
+coverage_frontend:
+  type: int
+  help: Minimum line coverage % for the Angular app
+  default: 70
+  when: "{{ include_frontend }}"
+  validator: "{% if coverage_frontend < 0 or coverage_frontend > 100 %}0-100{% endif %}"
+
+github_owner:
+  type: str
+  help: GitHub user or team that must review PRs (CODEOWNERS), without @
+  default: kew-builder
+
+enable_codeql:
+  type: bool
+  help: Enable CodeQL? Free only for public repos (or with GitHub Advanced Security)
+  default: false
+
+enable_claude_action:
+  type: bool
+  help: Add the "@claude" GitHub Action workflow? Needs ANTHROPIC_API_KEY repo secret
+  default: false
