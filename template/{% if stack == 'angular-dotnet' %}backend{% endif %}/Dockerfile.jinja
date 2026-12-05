@@ -1,0 +1,12 @@
+# API image. Used by docker compose (profile "app") for e2e tests and local full-stack runs.
+FROM mcr.microsoft.com/dotnet/sdk:{{ dotnet_version }} AS build
+WORKDIR /src
+COPY . .
+RUN dotnet publish src/{{ dotnet_namespace }}.Api -c Release -o /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:{{ dotnet_version }}
+WORKDIR /app
+COPY --from=build /app .
+USER $APP_UID
+EXPOSE 8080
+ENTRYPOINT ["dotnet", "{{ dotnet_namespace }}.Api.dll"]

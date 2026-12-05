@@ -1,0 +1,52 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
+
+namespace {{ dotnet_namespace }}.IntegrationTests.Contract;
+
+/// <summary>
+/// backend/openapi/v1.json is the API contract: the frontend client is generated from it
+/// and reviewers see every API change as a diff of that file. This test fails when the
+/// running API no longer matches the committed file, and rewrites the file so the fix is
+/// "review the diff, commit it, regenerate the client".
+/// </summary>
+public sealed class OpenApiContractTests(ApiFactory factory)
+{
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    [Fact]
+    public async Task Committed_openapi_document_matches_the_api()
+    {
+        using var client = factory.CreateClient();
+        var json = await client.GetStringAsync("/openapi/v1.json", TestContext.Current.CancellationToken);
+        var actual = JsonNode.Parse(json)!;
+        actual.AsObject().Remove("servers"); // host/port of the test server, not part of the contract
+        var actualText = actual.ToJsonString(Indented).ReplaceLineEndings("\n") + "\n";
+
+        var path = Path.Combine(BackendRoot(), "openapi", "v1.json");
+        var committed = File.Exists(path) ? (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ReplaceLineEndings("\n") : "";
+        if (committed != actualText)
+        {
+            await File.WriteAllTextAsync(path, actualText, TestContext.Current.CancellationToken);
+        }
+
+        committed.ShouldBe(actualText,
+            "The API contract changed and backend/openapi/v1.json was updated. Review the diff, commit it"
+{%- if include_frontend %}
+            + " and run `npm run api:generate` in frontend/"
+{%- endif %}
+            + ".");
+    }
+
+    private static string BackendRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "global.json")))
+        {
+            dir = dir.Parent;
+        }
+
+        return dir?.FullName ?? throw new InvalidOperationException("backend/global.json not found above the test output folder.");
+    }
+}

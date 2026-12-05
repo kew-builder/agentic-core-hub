@@ -7,6 +7,7 @@ using {{ dotnet_namespace }}.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -17,6 +18,9 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx =>
     ctx.ProblemDetails.Extensions.TryAdd("traceId", GlobalExceptionHandler.TraceIdOf(ctx.HttpContext)));
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+// Numbers are numbers: without this, .NET accepts "5" for ints and the OpenAPI document
+// types every number as `integer | string`, which leaks into the generated frontend client.
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.NumberHandling = JsonNumberHandling.Strict);
 builder.Services.AddOpenApi();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
@@ -38,10 +42,15 @@ app.UseStatusCodePages();
 app.UseAuthentication();
 app.UseAuthorization();
 
-if (app.Environment.IsDevelopment())
+// The OpenAPI document is the contract the frontend client is generated from.
+// Not exposed in deployed environments. "Testing" = integration tests (contract snapshot).
+if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
 {
     app.MapOpenApi().AllowAnonymous();
+}
 
+if (app.Environment.IsDevelopment())
+{
     // Local convenience only. Deployed environments apply migrations in the release
     // pipeline (migration bundle or SQL script) so app instances never race on schema.
     using var scope = app.Services.CreateScope();
