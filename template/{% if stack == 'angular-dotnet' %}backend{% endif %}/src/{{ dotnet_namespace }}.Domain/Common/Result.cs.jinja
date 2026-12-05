@@ -1,0 +1,70 @@
+namespace {{ dotnet_namespace }}.Domain.Common;
+
+// Result pattern, kept to one file on purpose: no package, no Map/Bind/Match.
+// Callers check `if (result.IsFailure) return result.Error!;` and move on.
+// Use it for EXPECTED failures (not found, conflict, rule broken, invalid input).
+// Throw only for things that should never happen (bugs, outages, broken invariants).
+
+public enum ErrorType
+{
+    Validation,
+    NotFound,
+    Conflict,
+    Forbidden,
+}
+
+/// <summary>An expected failure. <paramref name="Fields"/> carries per-field messages for validation errors.</summary>
+public sealed record Error(
+    string Code,
+    string Description,
+    ErrorType Type,
+    IReadOnlyDictionary<string, string[]>? Fields = null)
+{
+    public static Error NotFound(string code, string description) => new(code, description, ErrorType.NotFound);
+
+    public static Error Conflict(string code, string description) => new(code, description, ErrorType.Conflict);
+
+    public static Error Forbidden(string code, string description) => new(code, description, ErrorType.Forbidden);
+
+    /// <summary>A broken rule on one input field (shown under that field in the UI).</summary>
+    public static Error Validation(string code, string description, string field) =>
+        new(code, description, ErrorType.Validation, new Dictionary<string, string[]> { [field] = [description] });
+
+    /// <summary>Several field errors at once, e.g. from a FluentValidation result.</summary>
+    public static Error Validation(IReadOnlyDictionary<string, string[]> fields) =>
+        new("Validation", "One or more validation errors occurred.", ErrorType.Validation, fields);
+}
+
+public class Result
+{
+    protected Result(Error? error) => Error = error;
+
+    public Error? Error { get; }
+
+    public bool IsSuccess => Error is null;
+
+    public bool IsFailure => !IsSuccess;
+
+    public static Result Success() => new(null);
+
+    public static implicit operator Result(Error error) => new(error);
+}
+
+public sealed class Result<T> : Result
+{
+    private readonly T? _value;
+
+    private Result(T value)
+        : base(null) => _value = value;
+
+    private Result(Error error)
+        : base(error)
+    {
+    }
+
+    public T Value => IsSuccess ? _value! : throw new InvalidOperationException("No value on a failed result.");
+
+    public static implicit operator Result<T>(T value) => new(value);
+
+    public static implicit operator Result<T>(Error error) => new(error);
+}

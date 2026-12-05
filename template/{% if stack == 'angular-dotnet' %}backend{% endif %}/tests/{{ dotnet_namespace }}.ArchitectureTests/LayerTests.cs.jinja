@@ -1,0 +1,87 @@
+using System.Reflection;
+using {{ dotnet_namespace }}.Infrastructure.Persistence;
+using NetArchTest.Rules;
+
+namespace {{ dotnet_namespace }}.ArchitectureTests;
+
+/// <summary>
+/// Clean Architecture dependency rules. Human-owned: if a rule blocks you, the
+/// design is wrong, not the rule. Changing a rule needs an ADR.
+/// </summary>
+public class LayerTests
+{
+    private const string Ns = "{{ dotnet_namespace }}";
+    private static readonly Assembly Domain = typeof({{ dotnet_namespace }}.Domain.Common.Entity).Assembly;
+    private static readonly Assembly Application = typeof({{ dotnet_namespace }}.Application.DependencyInjection).Assembly;
+    private static readonly Assembly Infrastructure = typeof(AppDbContext).Assembly;
+
+    [Fact]
+    public void Domain_depends_on_nothing_else()
+    {
+        AssertNoDependency(Domain,
+            $"{Ns}.Application", $"{Ns}.Infrastructure", $"{Ns}.Api",
+            "Microsoft.EntityFrameworkCore", "Microsoft.AspNetCore", "FluentValidation");
+    }
+
+    [Fact]
+    public void Application_does_not_depend_on_outer_layers_or_web()
+    {
+        AssertNoDependency(Application,
+            $"{Ns}.Infrastructure", $"{Ns}.Api", "Microsoft.AspNetCore", "Microsoft.EntityFrameworkCore.SqlServer");
+    }
+
+    [Fact]
+    public void Infrastructure_does_not_depend_on_Api()
+    {
+        AssertNoDependency(Infrastructure, $"{Ns}.Api", "Microsoft.AspNetCore");
+    }
+
+    [Fact]
+    public void Handlers_are_sealed()
+    {
+        var result = Types.InAssembly(Application)
+            .That().HaveNameEndingWith("Handler")
+            .Should().BeSealed()
+            .GetResult();
+
+        result.IsSuccessful.ShouldBeTrue(Failing(result));
+    }
+
+    [Fact]
+    public void Domain_entities_have_no_public_setters()
+    {
+        var offenders = Domain.GetTypes()
+            .Where(t => t.IsClass && t.Namespace?.StartsWith($"{Ns}.Domain", StringComparison.Ordinal) == true)
+            .Where(t => t.Namespace != $"{Ns}.Domain.Common")
+            .SelectMany(t => t.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            .Where(p => p.SetMethod?.IsPublic == true)
+            .Select(p => $"{p.DeclaringType!.Name}.{p.Name}")
+            .ToList();
+
+        offenders.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Expected_failures_are_results_not_exception_types()
+    {
+        // NotFound/Validation/Conflict/Forbidden are returned as Result errors (Error.*),
+        // so the inner layers must not define exceptions for them.
+        var offenders = new[] { Domain, Application }
+            .SelectMany(a => a.GetTypes())
+            .Where(t => typeof(Exception).IsAssignableFrom(t))
+            .Where(t => new[] { "NotFound", "Validation", "Conflict", "Forbidden" }.Any(w => t.Name.Contains(w, StringComparison.Ordinal)))
+            .Select(t => t.FullName)
+            .ToList();
+
+        offenders.ShouldBeEmpty();
+    }
+
+    private static void AssertNoDependency(Assembly assembly, params string[] forbidden)
+    {
+        var result = Types.InAssembly(assembly).ShouldNot().HaveDependencyOnAny(forbidden).GetResult();
+        result.IsSuccessful.ShouldBeTrue(Failing(result));
+    }
+
+    private static string Failing(NetArchTest.Rules.TestResult result) =>
+        "Violations: " + string.Join(", ", result.FailingTypeNames ?? []);
+}

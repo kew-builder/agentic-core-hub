@@ -1,0 +1,18 @@
+using {{ dotnet_namespace }}.Domain.Common;
+
+namespace {{ dotnet_namespace }}.Domain.TodoItems;
+
+public static class TodoItemErrors
+{
+    public static readonly Error OwnerRequired =
+        Error.Validation("TodoItem.OwnerRequired", "Owner is required.", "OwnerId");
+
+    public static readonly Error InvalidTitle =
+        Error.Validation("TodoItem.InvalidTitle", $"Title must be 1-{TodoItem.TitleMaxLength} characters.", "Title");
+
+    public static readonly Error NotFound =
+        Error.NotFound("TodoItem.NotFound", "Todo item not found.");
+
+    public static readonly Error AlreadyCompleted =
+        Error.Conflict("TodoItem.AlreadyCompleted", "Todo item is already completed.");
+}

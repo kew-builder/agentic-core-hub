@@ -1,0 +1,19 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Design;
+
+namespace {{ dotnet_namespace }}.Infrastructure.Persistence;
+
+/// <summary>
+/// Lets `dotnet ef migrations add` run without a database or the Api's secrets.
+/// The connection string is a placeholder: migrations are generated, not applied, here.
+/// </summary>
+internal sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>
+{
+    public AppDbContext CreateDbContext(string[] args)
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer("Server=design-time-only;Database=design;Integrated Security=false")
+            .Options;
+        return new AppDbContext(options, TimeProvider.System);
+    }
+}

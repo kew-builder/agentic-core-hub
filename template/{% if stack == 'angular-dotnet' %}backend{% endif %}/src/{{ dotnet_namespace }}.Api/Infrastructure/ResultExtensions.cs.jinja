@@ -1,0 +1,30 @@
+using {{ dotnet_namespace }}.Domain.Common;
+
+namespace {{ dotnet_namespace }}.Api.Infrastructure;
+
+/// <summary>
+/// The one place that maps expected errors to HTTP. Endpoints never pick status codes
+/// for failures themselves: <c>return result.IsSuccess ? TypedResults.Ok(result.Value) : result.Error!.ToProblem();</c>
+/// </summary>
+internal static class ResultExtensions
+{
+    public static IResult ToProblem(this Error error)
+    {
+        var extensions = new Dictionary<string, object?> { ["code"] = error.Code };
+
+        return error.Type switch
+        {
+            // 400 like the framework's own validation, so the app never has two validation statuses.
+            ErrorType.Validation => TypedResults.ValidationProblem(
+                error.Fields ?? new Dictionary<string, string[]>(),
+                title: error.Description,
+                extensions: extensions),
+            ErrorType.NotFound => Problem(StatusCodes.Status404NotFound),
+            ErrorType.Conflict => Problem(StatusCodes.Status409Conflict),
+            ErrorType.Forbidden => Problem(StatusCodes.Status403Forbidden),
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error.Type, "Unmapped error type."),
+        };
+
+        IResult Problem(int status) => TypedResults.Problem(statusCode: status, title: error.Description, extensions: extensions);
+    }
+}

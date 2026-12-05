@@ -1,0 +1,29 @@
+using {{ dotnet_namespace }}.Application.Abstractions;
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Domain.TodoItems;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Hybrid;
+
+namespace {{ dotnet_namespace }}.Application.TodoItems;
+
+public sealed class CompleteTodoItemHandler(IAppDbContext db, ICurrentUser user, HybridCache cache, TimeProvider clock)
+{
+    public async Task<Result<TodoItemDto>> HandleAsync(Guid id, CancellationToken ct)
+    {
+        var item = await db.TodoItems.SingleOrDefaultAsync(t => t.Id == id && t.OwnerId == user.UserId, ct);
+        if (item is null)
+        {
+            return TodoItemErrors.NotFound;
+        }
+
+        var completed = item.Complete(clock.GetUtcNow().UtcDateTime);
+        if (completed.IsFailure)
+        {
+            return completed.Error!;
+        }
+
+        await db.SaveChangesAsync(ct);
+        await cache.RemoveAsync(TodoItemCache.Key(user.UserId, id), ct);
+        return TodoItemDto.From(item);
+    }
+}

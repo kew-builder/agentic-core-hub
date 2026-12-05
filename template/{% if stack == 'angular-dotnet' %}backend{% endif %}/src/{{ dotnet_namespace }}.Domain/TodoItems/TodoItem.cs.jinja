@@ -1,0 +1,56 @@
+using {{ dotnet_namespace }}.Domain.Common;
+
+namespace {{ dotnet_namespace }}.Domain.TodoItems;
+
+/// <summary>
+/// Sample aggregate showing the conventions: private setters, factory method that
+/// enforces invariants, behaviour methods that return <see cref="Result"/>.
+/// Replace it with your real domain.
+/// </summary>
+public sealed class TodoItem : Entity
+{
+    public const int TitleMaxLength = 200;
+
+    private TodoItem(string ownerId, string title)
+    {
+        OwnerId = ownerId;
+        Title = title;
+    }
+
+    /// <summary>Subject (user id) of the owner. Every query filters on it.</summary>
+    public string OwnerId { get; private set; }
+
+    public string Title { get; private set; }
+
+    public bool IsDone { get; private set; }
+
+    public DateTime? CompletedAt { get; private set; }
+
+    public static Result<TodoItem> Create(string ownerId, string title)
+    {
+        if (string.IsNullOrWhiteSpace(ownerId))
+        {
+            return TodoItemErrors.OwnerRequired;
+        }
+
+        var trimmed = title?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0 || trimmed.Length > TitleMaxLength)
+        {
+            return TodoItemErrors.InvalidTitle;
+        }
+
+        return new TodoItem(ownerId, trimmed);
+    }
+
+    public Result Complete(DateTime utcNow)
+    {
+        if (IsDone)
+        {
+            return TodoItemErrors.AlreadyCompleted;
+        }
+
+        IsDone = true;
+        CompletedAt = utcNow;
+        return Result.Success();
+    }
+}

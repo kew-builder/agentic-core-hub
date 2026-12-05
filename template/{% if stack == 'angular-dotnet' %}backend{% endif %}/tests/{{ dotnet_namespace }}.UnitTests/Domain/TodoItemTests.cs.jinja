@@ -1,0 +1,72 @@
+using {{ dotnet_namespace }}.Domain.TodoItems;
+
+namespace {{ dotnet_namespace }}.UnitTests.Domain;
+
+public class TodoItemTests
+{
+    private static readonly DateTime Now = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+    [Fact]
+    public void Create_trims_title_and_starts_not_done()
+    {
+        var result = TodoItem.Create("user-1", "  Buy milk  ");
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Title.ShouldBe("Buy milk");
+        result.Value.OwnerId.ShouldBe("user-1");
+        result.Value.IsDone.ShouldBeFalse();
+        result.Value.CompletedAt.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Create_rejects_blank_title(string title)
+    {
+        TodoItem.Create("user-1", title).Error.ShouldBe(TodoItemErrors.InvalidTitle);
+    }
+
+    [Fact]
+    public void Create_rejects_title_longer_than_max()
+    {
+        var title = new string('x', TodoItem.TitleMaxLength + 1);
+
+        TodoItem.Create("user-1", title).Error.ShouldBe(TodoItemErrors.InvalidTitle);
+    }
+
+    [Fact]
+    public void Create_accepts_title_of_exactly_max_length()
+    {
+        TodoItem.Create("user-1", new string('x', TodoItem.TitleMaxLength)).IsSuccess.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Create_requires_owner()
+    {
+        TodoItem.Create(" ", "Buy milk").Error.ShouldBe(TodoItemErrors.OwnerRequired);
+    }
+
+    [Fact]
+    public void Complete_marks_done_with_timestamp()
+    {
+        var item = TodoItem.Create("user-1", "Buy milk").Value;
+
+        var result = item.Complete(Now);
+
+        result.IsSuccess.ShouldBeTrue();
+        item.IsDone.ShouldBeTrue();
+        item.CompletedAt.ShouldBe(Now);
+    }
+
+    [Fact]
+    public void Complete_twice_is_a_conflict_and_keeps_first_timestamp()
+    {
+        var item = TodoItem.Create("user-1", "Buy milk").Value;
+        item.Complete(Now);
+
+        var second = item.Complete(Now.AddHours(1));
+
+        second.Error.ShouldBe(TodoItemErrors.AlreadyCompleted);
+        item.CompletedAt.ShouldBe(Now);
+    }
+}

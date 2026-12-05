@@ -1,0 +1,60 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace {{ dotnet_namespace }}.Api.Infrastructure;
+
+/// <summary>
+/// Last line of defence: every exception that escapes an endpoint becomes ProblemDetails.
+/// Expected failures never get here (handlers return Result). Stack traces are logged,
+/// never returned, except in Development.
+/// </summary>
+internal sealed partial class GlobalExceptionHandler(
+    IProblemDetailsService problemDetails,
+    IHostEnvironment environment,
+    ILogger<GlobalExceptionHandler> logger) : IExceptionHandler
+{
+    public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
+    {
+        var (status, title) = exception switch
+        {
+            DbUpdateConcurrencyException => (StatusCodes.Status409Conflict, "The resource was changed by someone else. Reload and retry."),
+            _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred."),
+        };
+        var traceId = TraceIdOf(httpContext);
+
+        // Since .NET 10 the framework does NOT log an exception (or record it in metrics)
+        // when a handler returns true. We must log it here or a 500 disappears silently.
+        if (status >= StatusCodes.Status500InternalServerError)
+        {
+            LogUnhandled(logger, exception, traceId);
+        }
+        else
+        {
+            LogMapped(logger, exception.GetType().Name, status, traceId);
+        }
+
+        httpContext.Response.StatusCode = status;
+        return await problemDetails.TryWriteAsync(new ProblemDetailsContext
+        {
+            HttpContext = httpContext,
+            Exception = exception,
+            ProblemDetails = new ProblemDetails
+            {
+                Status = status,
+                Title = title,
+                Detail = environment.IsDevelopment() ? exception.ToString() : null,
+            },
+        });
+    }
+
+    /// <summary>Same value the client sees as "traceId" in ProblemDetails, so a user report finds the log.</summary>
+    internal static string TraceIdOf(HttpContext httpContext) => Activity.Current?.Id ?? httpContext.TraceIdentifier;
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled exception (traceId {TraceId})")]
+    private static partial void LogUnhandled(ILogger logger, Exception exception, string traceId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{ExceptionType} mapped to {Status} (traceId {TraceId})")]
+    private static partial void LogMapped(ILogger logger, string exceptionType, int status, string traceId);
+}

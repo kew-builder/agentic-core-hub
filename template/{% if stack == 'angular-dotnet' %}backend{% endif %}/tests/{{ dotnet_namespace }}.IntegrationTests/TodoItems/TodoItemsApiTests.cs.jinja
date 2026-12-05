@@ -1,0 +1,201 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using {{ dotnet_namespace }}.Application.Common;
+using {{ dotnet_namespace }}.Application.TodoItems;
+using {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace {{ dotnet_namespace }}.IntegrationTests.TodoItems;
+
+public class TodoItemsApiTests(ApiFactory factory)
+{
+    private const string Route = "/api/v1/todo-items";
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Create_returns_201_with_location_and_persists_row_for_caller()
+    {
+        var client = factory.CreateClientFor("alice-create");
+
+        var response = await client.PostAsJsonAsync(Route, new CreateTodoItemCommand("  Buy milk "), Ct);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var dto = await response.Content.ReadFromJsonAsync<TodoItemDto>(Ct);
+        dto!.Title.ShouldBe("Buy milk");
+        response.Headers.Location!.ToString().ShouldBe($"{Route}/{dto.Id}");
+
+        var row = await factory.WithDbAsync(db => db.TodoItems.AsNoTracking().SingleAsync(t => t.Id == dto.Id, Ct));
+        row.OwnerId.ShouldBe("alice-create");
+        row.CreatedAt.ShouldBeGreaterThan(DateTime.UtcNow.AddMinutes(-1));
+        row.RowVersion.ShouldNotBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task Create_with_invalid_title_returns_400_with_field_errors(string? title)
+    {
+        var client = factory.CreateClientFor();
+
+        var response = await client.PostAsJsonAsync(Route, new { title }, Ct);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(Ct);
+        problem!.Status.ShouldBe(400);
+        problem.Errors.ShouldContainKey("Title");
+        problem.Extensions.ShouldContainKey("traceId");
+    }
+
+    [Fact]
+    public async Task Requests_without_token_return_401()
+    {
+        var client = factory.CreateClient();
+
+        (await client.GetAsync(Route, Ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await client.PostAsJsonAsync(Route, new CreateTodoItemCommand("x"), Ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Token_signed_with_unknown_key_returns_401()
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", TestTokens.Create("mallory", signingKey: new byte[32]));
+
+        (await client.GetAsync(Route, Ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Expired_token_returns_401()
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", TestTokens.Create("alice", expires: DateTime.UtcNow.AddMinutes(-10)));
+
+        (await client.GetAsync(Route, Ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Other_users_item_is_not_visible_or_changeable()
+    {
+        var owner = factory.CreateClientFor();
+        var intruder = factory.CreateClientFor();
+        var id = await CreateAsync(owner, "Private");
+
+        (await intruder.GetAsync($"{Route}/{id}", Ct)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await intruder.PostAsync($"{Route}/{id}/complete", null, Ct)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await intruder.DeleteAsync($"{Route}/{id}", Ct)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        var list = await intruder.GetFromJsonAsync<PagedResult<TodoItemDto>>(Route, Ct);
+        list!.TotalCount.ShouldBe(0);
+
+        var stillThere = await owner.GetFromJsonAsync<TodoItemDto>($"{Route}/{id}", Ct);
+        stillThere!.IsDone.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Get_missing_item_returns_404_problem_details_with_code()
+    {
+        var client = factory.CreateClientFor();
+
+        var response = await client.GetAsync($"{Route}/{Guid.NewGuid()}", Ct);
+
+        await ProblemAssert.IsProblemAsync(response, HttpStatusCode.NotFound, "TodoItem.NotFound");
+    }
+
+    [Fact]
+    public async Task Complete_marks_done_and_cached_read_reflects_it()
+    {
+        var client = factory.CreateClientFor();
+        var id = await CreateAsync(client, "Pay bills");
+        (await client.GetFromJsonAsync<TodoItemDto>($"{Route}/{id}", Ct))!.IsDone.ShouldBeFalse(); // warms cache
+
+        var response = await client.PostAsync($"{Route}/{id}/complete", null, Ct);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var after = await client.GetFromJsonAsync<TodoItemDto>($"{Route}/{id}", Ct);
+        after!.IsDone.ShouldBeTrue();
+        after.CompletedAt.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task Complete_twice_returns_409()
+    {
+        var client = factory.CreateClientFor();
+        var id = await CreateAsync(client, "Once only");
+        await client.PostAsync($"{Route}/{id}/complete", null, Ct);
+
+        var second = await client.PostAsync($"{Route}/{id}/complete", null, Ct);
+
+        await ProblemAssert.IsProblemAsync(second, HttpStatusCode.Conflict, "TodoItem.AlreadyCompleted");
+    }
+
+    [Fact]
+    public async Task Delete_returns_204_then_item_is_gone()
+    {
+        var client = factory.CreateClientFor();
+        var id = await CreateAsync(client, "Temporary");
+
+        (await client.DeleteAsync($"{Route}/{id}", Ct)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        (await client.GetAsync($"{Route}/{id}", Ct)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await factory.WithDbAsync(db => db.TodoItems.AnyAsync(t => t.Id == id, Ct))).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task List_is_paged_newest_first()
+    {
+        var client = factory.CreateClientFor();
+        var ids = new List<Guid>();
+        for (var i = 1; i <= 3; i++)
+        {
+            ids.Add(await CreateAsync(client, $"Item {i}"));
+        }
+
+        var page1 = await client.GetFromJsonAsync<PagedResult<TodoItemDto>>($"{Route}?page=1&pageSize=2", Ct);
+        var page2 = await client.GetFromJsonAsync<PagedResult<TodoItemDto>>($"{Route}?page=2&pageSize=2", Ct);
+
+        page1!.TotalCount.ShouldBe(3);
+        page1.Items.Select(i => i.Title).ShouldBe(["Item 3", "Item 2"]);
+        page2!.Items.Select(i => i.Title).ShouldBe(["Item 1"]);
+    }
+
+    [Fact]
+    public async Task Timestamps_read_from_database_are_serialized_as_utc()
+    {
+        var client = factory.CreateClientFor();
+        await CreateAsync(client, "Timezone check");
+
+        var json = await client.GetStringAsync(Route, Ct);
+
+        json.ShouldMatch("\"createdAt\":\"[^\"]+Z\"");
+    }
+
+    [Theory]
+    [InlineData("?pageSize=101")]
+    [InlineData("?page=0")]
+    public async Task List_with_invalid_paging_returns_400(string query)
+    {
+        var client = factory.CreateClientFor();
+
+        (await client.GetAsync(Route + query, Ct)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Health_endpoints_are_public_and_ready_checks_database()
+    {
+        var client = factory.CreateClient();
+
+        (await client.GetAsync("/health/live", Ct)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await client.GetAsync("/health/ready", Ct)).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    private static async Task<Guid> CreateAsync(HttpClient client, string title)
+    {
+        var response = await client.PostAsJsonAsync(Route, new CreateTodoItemCommand(title), Ct);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<TodoItemDto>(Ct))!.Id;
+    }
+}

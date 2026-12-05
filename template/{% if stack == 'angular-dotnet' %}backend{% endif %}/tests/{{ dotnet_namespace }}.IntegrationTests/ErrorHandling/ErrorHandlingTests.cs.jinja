@@ -1,0 +1,113 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text.Json;
+using {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace {{ dotnet_namespace }}.IntegrationTests.ErrorHandling;
+
+/// <summary>
+/// The safety net for exceptions that escape endpoints: correct status, ProblemDetails
+/// shape, no internals leaked, and the 500 is logged (.NET 10 no longer does that for us).
+/// </summary>
+public sealed class ErrorHandlingTests(ApiFactory factory) : IDisposable
+{
+    private const string SecretMessage = "connection string Password=hunter2";
+    private readonly CapturingLoggerProvider _logs = new();
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Unhandled_exception_returns_500_problem_without_internals_and_is_logged_with_trace_id()
+    {
+        using var client = CreateClientWithFaults();
+
+        var response = await client.GetAsync("/__faults/boom", Ct);
+
+        var problem = await ProblemAssert.IsProblemAsync(response, HttpStatusCode.InternalServerError);
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        body.ShouldNotContain(SecretMessage);
+        body.ShouldNotContain(" at ");
+        body.ShouldNotContain(nameof(InvalidOperationException));
+        problem.Detail.ShouldBeNull();
+
+        var traceId = ((JsonElement)problem.Extensions["traceId"]!).GetString();
+        var entry = _logs.Entries.ShouldHaveSingleItem();
+        entry.Level.ShouldBe(LogLevel.Error);
+        entry.Exception!.Message.ShouldBe(SecretMessage);
+        entry.Message.ShouldContain(traceId!);
+    }
+
+    [Fact]
+    public async Task Concurrency_conflict_returns_409_problem_and_is_logged_as_warning_not_error()
+    {
+        using var client = CreateClientWithFaults();
+
+        var response = await client.GetAsync("/__faults/concurrency", Ct);
+
+        await ProblemAssert.IsProblemAsync(response, HttpStatusCode.Conflict);
+        _logs.Entries.ShouldAllBe(e => e.Level < LogLevel.Error);
+        _logs.Entries.ShouldContain(e => e.Level == LogLevel.Warning);
+    }
+
+    public void Dispose() => _logs.Dispose();
+
+    /// <summary>
+    /// Same app, plus routes that throw, mounted inside the real middleware pipeline
+    /// (after auth: the fallback policy protects them too, so the client sends a token).
+    /// </summary>
+    private HttpClient CreateClientWithFaults()
+    {
+        var client = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<IStartupFilter, FaultRoutes>();
+            services.AddSingleton<ILoggerProvider>(_logs);
+        })).CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", TestTokens.Create($"user-{Guid.NewGuid():N}"));
+        return client;
+    }
+
+    private sealed class FaultRoutes : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            next(app);
+            app.Map("/__faults/boom", a => a.Run(_ => throw new InvalidOperationException(SecretMessage)));
+            app.Map("/__faults/concurrency", a => a.Run(_ => throw new DbUpdateConcurrencyException("row changed")));
+        };
+    }
+}
+
+internal sealed record LogEntry(LogLevel Level, string Category, string Message, Exception? Exception);
+
+/// <summary>Captures log entries from the exception handler for assertions.</summary>
+internal sealed class CapturingLoggerProvider : ILoggerProvider
+{
+    private readonly ConcurrentQueue<LogEntry> _entries = new();
+
+    public IReadOnlyList<LogEntry> Entries =>
+        _entries.Where(e => e.Category.EndsWith("GlobalExceptionHandler", StringComparison.Ordinal)).ToList();
+
+    public ILogger CreateLogger(string categoryName) => new Logger(categoryName, _entries);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class Logger(string category, ConcurrentQueue<LogEntry> entries) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            entries.Enqueue(new LogEntry(logLevel, category, formatter(state, exception), exception));
+    }
+}
