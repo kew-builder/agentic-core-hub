@@ -35,15 +35,17 @@ public class TodoItemsApiTests(ApiFactory factory)
     [Theory]
     [InlineData("")]
     [InlineData(null)]
-    public async Task Create_with_invalid_title_returns_422_with_field_errors(string? title)
+    public async Task Create_with_invalid_title_returns_400_with_field_errors(string? title)
     {
         var client = factory.CreateClientFor();
 
         var response = await client.PostAsJsonAsync(Route, new { title }, Ct);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(Ct);
-        problem!.Errors.ShouldContainKey("Title");
+        problem!.Status.ShouldBe(400);
+        problem.Errors.ShouldContainKey("Title");
+        problem.Extensions.ShouldContainKey("traceId");
     }
 
     [Fact]
@@ -100,10 +102,7 @@ public class TodoItemsApiTests(ApiFactory factory)
 
         var response = await client.GetAsync($"{Route}/{Guid.NewGuid()}", Ct);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
-        response.Content.Headers.ContentType!.MediaType.ShouldBe("application/problem+json");
-        var body = await response.Content.ReadAsStringAsync(Ct);
-        body.ShouldContain("TodoItem.NotFound");
+        await ProblemAssert.IsProblemAsync(response, HttpStatusCode.NotFound, "TodoItem.NotFound");
     }
 
     [Fact]
@@ -130,8 +129,7 @@ public class TodoItemsApiTests(ApiFactory factory)
 
         var second = await client.PostAsync($"{Route}/{id}/complete", null, Ct);
 
-        second.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await second.Content.ReadAsStringAsync(Ct)).ShouldContain("TodoItem.AlreadyCompleted");
+        await ProblemAssert.IsProblemAsync(second, HttpStatusCode.Conflict, "TodoItem.AlreadyCompleted");
     }
 
     [Fact]
@@ -178,11 +176,11 @@ public class TodoItemsApiTests(ApiFactory factory)
     [Theory]
     [InlineData("?pageSize=101")]
     [InlineData("?page=0")]
-    public async Task List_with_invalid_paging_returns_422(string query)
+    public async Task List_with_invalid_paging_returns_400(string query)
     {
         var client = factory.CreateClientFor();
 
-        (await client.GetAsync(Route + query, Ct)).StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        (await client.GetAsync(Route + query, Ct)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
 
     [Fact]

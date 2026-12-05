@@ -21,6 +21,29 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TimePro
         configurationBuilder.Properties<DateTime?>().HaveConversion<UtcDateTimeConverter>();
     }
 
+    public Task<Result> ExecuteInTransactionAsync(Func<CancellationToken, Task<Result>> work, CancellationToken cancellationToken = default)
+    {
+        // EnableRetryOnFailure forbids user-started transactions outside an execution
+        // strategy (it would throw). The strategy re-runs the whole delegate on a
+        // transient error, so the transaction and the work are retried together.
+        var strategy = Database.CreateExecutionStrategy();
+        return strategy.ExecuteAsync(async ct =>
+        {
+            ChangeTracker.Clear();
+            await using var transaction = await Database.BeginTransactionAsync(ct);
+            var result = await work(ct);
+            if (result.IsFailure)
+            {
+                await transaction.RollbackAsync(ct);
+                ChangeTracker.Clear();
+                return result;
+            }
+
+            await transaction.CommitAsync(ct);
+            return result;
+        }, cancellationToken);
+    }
+
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         var now = clock.GetUtcNow().UtcDateTime;

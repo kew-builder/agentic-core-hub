@@ -2,23 +2,29 @@ using {{ dotnet_namespace }}.Domain.Common;
 
 namespace {{ dotnet_namespace }}.Api.Infrastructure;
 
-/// <summary>Maps expected errors to HTTP. The only place that knows both worlds.</summary>
+/// <summary>
+/// The one place that maps expected errors to HTTP. Endpoints never pick status codes
+/// for failures themselves: <c>return result.IsSuccess ? TypedResults.Ok(result.Value) : result.Error!.ToProblem();</c>
+/// </summary>
 internal static class ResultExtensions
 {
     public static IResult ToProblem(this Error error)
     {
-        var status = error.Type switch
+        var extensions = new Dictionary<string, object?> { ["code"] = error.Code };
+
+        return error.Type switch
         {
-            ErrorType.Validation => StatusCodes.Status422UnprocessableEntity,
-            ErrorType.NotFound => StatusCodes.Status404NotFound,
-            ErrorType.Conflict => StatusCodes.Status409Conflict,
-            ErrorType.Forbidden => StatusCodes.Status403Forbidden,
-            _ => StatusCodes.Status500InternalServerError,
+            // 400 like the framework's own validation, so the app never has two validation statuses.
+            ErrorType.Validation => TypedResults.ValidationProblem(
+                error.Fields ?? new Dictionary<string, string[]>(),
+                title: error.Description,
+                extensions: extensions),
+            ErrorType.NotFound => Problem(StatusCodes.Status404NotFound),
+            ErrorType.Conflict => Problem(StatusCodes.Status409Conflict),
+            ErrorType.Forbidden => Problem(StatusCodes.Status403Forbidden),
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error.Type, "Unmapped error type."),
         };
 
-        return TypedResults.Problem(
-            statusCode: status,
-            title: error.Message,
-            extensions: new Dictionary<string, object?> { ["code"] = error.Code });
+        IResult Problem(int status) => TypedResults.Problem(statusCode: status, title: error.Description, extensions: extensions);
     }
 }

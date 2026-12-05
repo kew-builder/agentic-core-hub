@@ -61,6 +61,21 @@ public class LayerTests
         offenders.ShouldBeEmpty();
     }
 
+    [Fact]
+    public void Expected_failures_are_results_not_exception_types()
+    {
+        // NotFound/Validation/Conflict/Forbidden are returned as Result errors (Error.*),
+        // so the inner layers must not define exceptions for them.
+        var offenders = new[] { Domain, Application }
+            .SelectMany(a => a.GetTypes())
+            .Where(t => typeof(Exception).IsAssignableFrom(t))
+            .Where(t => new[] { "NotFound", "Validation", "Conflict", "Forbidden" }.Any(w => t.Name.Contains(w, StringComparison.Ordinal)))
+            .Select(t => t.FullName)
+            .ToList();
+
+        offenders.ShouldBeEmpty();
+    }
+
     private static void AssertNoDependency(Assembly assembly, params string[] forbidden)
     {
         var result = Types.InAssembly(assembly).ShouldNot().HaveDependencyOnAny(forbidden).GetResult();

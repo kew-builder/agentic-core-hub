@@ -1,0 +1,76 @@
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Domain.TodoItems;
+using {{ dotnet_namespace }}.Infrastructure.Persistence;
+using {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace {{ dotnet_namespace }}.IntegrationTests.Persistence;
+
+/// <summary>Database behaviour the error-handling rules depend on, against real SQL Server.</summary>
+public class PersistenceTests(ApiFactory factory)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Transaction_commits_when_work_succeeds()
+    {
+        var item = TodoItem.Create($"user-{Guid.NewGuid():N}", "Committed").Value;
+
+        var result = await InScopeAsync(db => db.ExecuteInTransactionAsync(async ct =>
+        {
+            db.TodoItems.Add(item);
+            await db.SaveChangesAsync(ct);
+            return Result.Success();
+        }, Ct));
+
+        result.IsSuccess.ShouldBeTrue();
+        (await InScopeAsync(db => db.TodoItems.AnyAsync(t => t.Id == item.Id, Ct))).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Transaction_rolls_back_saved_changes_when_work_returns_failure()
+    {
+        var item = TodoItem.Create($"user-{Guid.NewGuid():N}", "Rolled back").Value;
+
+        var result = await InScopeAsync(db => db.ExecuteInTransactionAsync(async ct =>
+        {
+            db.TodoItems.Add(item);
+            await db.SaveChangesAsync(ct); // written inside the transaction...
+            return TodoItemErrors.AlreadyCompleted; // ...then a later step fails
+        }, Ct));
+
+        result.Error.ShouldBe(TodoItemErrors.AlreadyCompleted);
+        (await InScopeAsync(db => db.TodoItems.AnyAsync(t => t.Id == item.Id, Ct))).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Stale_row_version_throws_concurrency_exception()
+    {
+        var item = TodoItem.Create($"user-{Guid.NewGuid():N}", "Contended").Value;
+        await InScopeAsync(async db =>
+        {
+            db.TodoItems.Add(item);
+            return await db.SaveChangesAsync(Ct);
+        });
+
+        using var scopeA = factory.Services.CreateScope();
+        using var scopeB = factory.Services.CreateScope();
+        var dbA = scopeA.ServiceProvider.GetRequiredService<AppDbContext>();
+        var dbB = scopeB.ServiceProvider.GetRequiredService<AppDbContext>();
+        var copyA = await dbA.TodoItems.SingleAsync(t => t.Id == item.Id, Ct);
+        var copyB = await dbB.TodoItems.SingleAsync(t => t.Id == item.Id, Ct);
+
+        copyB.Complete(DateTime.UtcNow);
+        await dbB.SaveChangesAsync(Ct);
+        copyA.Complete(DateTime.UtcNow);
+
+        await Should.ThrowAsync<DbUpdateConcurrencyException>(() => dbA.SaveChangesAsync(Ct));
+    }
+
+    private async Task<T> InScopeAsync<T>(Func<AppDbContext, Task<T>> work)
+    {
+        using var scope = factory.Services.CreateScope();
+        return await work(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+}

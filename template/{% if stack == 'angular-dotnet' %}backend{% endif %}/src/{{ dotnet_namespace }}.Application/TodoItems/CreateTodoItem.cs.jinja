@@ -20,7 +20,7 @@ public sealed class CreateTodoItemHandler(IAppDbContext db, ICurrentUser user)
     public async Task<Result<TodoItemDto>> HandleAsync(CreateTodoItemCommand command, CancellationToken ct)
     {
         var created = TodoItem.Create(user.UserId, command.Title);
-        if (!created.IsSuccess)
+        if (created.IsFailure)
         {
             return created.Error!;
         }

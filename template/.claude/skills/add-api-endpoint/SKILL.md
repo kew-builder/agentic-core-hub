@@ -13,7 +13,8 @@ Work inside-out, test-first. Run the named tests after each step.
    - `XxxCommand` / `XxxQuery` record + `sealed XxxHandler` class with `HandleAsync`,
      registered in `Application/DependencyInjection.cs`. Copy the shape of `TodoItems/`.
    - `XxxValidator` (FluentValidation) for every input field.
-   - Handler returns `Result<T>` / a domain `Error`; it does not throw for expected failures.
+   - Handler returns `Result<T>` / a domain `Error` (add it to `<Feature>Errors.cs`); it does not
+     throw for expected failures. Multi-step writes go through `db.ExecuteInTransactionAsync`.
    - Filter by owner inside the query (`t.OwnerId == user.UserId`) so other users' data is a 404.
    - Unit-test validators and domain rules. Handlers are tested through the API (step 5)
      because their logic is mostly queries that only a real database proves.
@@ -24,11 +25,13 @@ Work inside-out, test-first. Run the named tests after each step.
 4. **Api**: endpoint in `Endpoints/<Feature>Endpoints.cs` (copy `TodoItemEndpoints.cs`):
    - route `/api/v1/<plural-kebab>`, correct status codes (see CLAUDE.md §4),
    - the fallback policy already requires auth; add a named policy for roles, or explicit `.AllowAnonymous()`,
-   - `.Validate<TCommand>()` for request bodies/query objects (→ 422), errors via `result.Error!.ToProblem()`,
+   - `.Validate<TCommand>()` for request bodies/query objects (→ 400), errors via `result.Error!.ToProblem()`
+     (never build ProblemDetails by hand, never try/catch in endpoints),
    - `.WithName()`, `.WithSummary()`, `.ProducesProblem()` for each error status.
 5. **Integration test** (`*.IntegrationTests`, copy `TodoItemsApiTests.cs`): real HTTP + real
    SQL Server via the shared `ApiFactory`, a fresh user per test with `factory.CreateClientFor()`. Cover: happy path, 401 without token, 403/404
-   for another user's resource (IDOR), 422 invalid input. Assert response body and
-   DB state, not just status code.
+   for another user's resource (IDOR), 400 invalid input, 409 for conflicts. Assert error
+   responses with `ProblemAssert.IsProblemAsync(response, status, code)`, and assert
+   DB state, not just status code. At least one error case per endpoint.
 6. If the frontend exists, regenerate its API client: `cd frontend && npm run api:generate`.
 7. Run `node scripts/verify.mjs`.
