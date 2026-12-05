@@ -64,10 +64,17 @@ if (existsSync(backend) && ['all', 'backend'].includes(scope)) {
 // 3. Frontend
 const frontend = path.join(root, 'frontend');
 if (existsSync(frontend) && ['all', 'frontend'].includes(scope)) {
-  step('frontend: lint', 'npm', ['run', 'lint'], frontend);
+  if (!existsSync(path.join(frontend, 'node_modules'))) step('frontend: install', 'npm', ['ci'], frontend);
+  rmSync(path.join(frontend, 'coverage'), { recursive: true, force: true });
+  step('frontend: lint + generated API client up to date', 'npm', ['run', 'lint'], frontend);
   step('frontend: build', 'npm', ['run', 'build'], frontend);
-  step('frontend: unit tests + coverage', 'npm', ['run', 'test:ci'], frontend);
-  if (!quick) step('frontend: e2e', 'npm', ['run', 'e2e'], frontend);
+  if (step('frontend: unit tests + coverage', 'npm', ['run', 'test:ci'], frontend)) {
+    step('frontend: coverage gate', 'node', [
+      path.join('scripts', 'coverage-gate.mjs'), 'frontend', String(quality.coverage.frontend),
+    ]);
+  }
+  // e2e builds and starts the whole stack in Docker (SQL Server, API, web).
+  if (!quick) step('frontend: e2e (Playwright on docker compose)', 'npm', ['run', 'e2e'], frontend);
 }
 
 // Summary (agents paste this block into the PR body)

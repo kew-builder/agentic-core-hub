@@ -28,7 +28,30 @@ dotnet user-jwts create --audience {{ project_slug }}-api   # prints a dev token
 dotnet run                                                  # http://localhost:5080, migrates the DB in Development
 curl -H "Authorization: Bearer <token>" http://localhost:5080/api/v1/todo-items
 ```
-OpenAPI document (Development only): http://localhost:5080/openapi/v1.json
+OpenAPI document (Development only): http://localhost:5080/openapi/v1.json.
+The committed contract is `backend/openapi/v1.json` (kept current by `OpenApiContractTests`).
+{% if include_frontend %}
+## Run the frontend locally
+```sh
+cd frontend
+npm ci
+npm start            # http://localhost:4200, proxies /api to the API on :5080
+```
+Sign-in is meant to come from your identity provider (wire it in `src/app/core/auth/`).
+Until then, paste the token from `dotnet user-jwts create` on the sign-in page.
+
+| Command (in `frontend/`) | What |
+| --- | --- |
+| `npm run api:generate` | Regenerate the API client from `backend/openapi/v1.json` |
+| `npm test` | Vitest in watch mode |
+| `npm run e2e` | Playwright against the whole stack in Docker (builds images, random signing key per run) |
+| `npm run format` | Prettier |
+{% endif %}
+## Whole app in Docker
+```sh
+docker compose --profile app up -d --build   # API on :5080{% if include_frontend %}, web on http://localhost:8080{% endif %}
+```
+It accepts tokens signed with `LOCAL_JWT_SIGNING_KEY` from `.env` (issuer and audience `local-dev`).
 
 ## Daily commands
 | Command | What |

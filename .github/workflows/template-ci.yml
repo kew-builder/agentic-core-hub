@@ -31,7 +31,8 @@ jobs:
   generated-project:
     # Render the template with default answers and run the generated project's own
     # full verify: format, build (analyzers + NuGet audit), unit, architecture,
-    # integration tests against real SQL Server, coverage gate.
+    # integration tests against real SQL Server, coverage gates, Angular lint/build/tests,
+    # and Playwright e2e against the whole stack in docker compose.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +48,9 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Render
         run: copier copy --trust --defaults -d project_name="Acme Orders" . /tmp/acme
+      - name: Install frontend + Playwright browser
+        working-directory: /tmp/acme/frontend
+        run: npm ci && npx playwright install --with-deps chromium
       - name: Verify generated project
         working-directory: /tmp/acme
         run: node scripts/verify.mjs

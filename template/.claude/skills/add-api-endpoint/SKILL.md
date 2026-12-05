@@ -27,11 +27,14 @@ Work inside-out, test-first. Run the named tests after each step.
    - the fallback policy already requires auth; add a named policy for roles, or explicit `.AllowAnonymous()`,
    - `.Validate<TCommand>()` for request bodies/query objects (→ 400), errors via `result.Error!.ToProblem()`
      (never build ProblemDetails by hand, never try/catch in endpoints),
-   - `.WithName()`, `.WithSummary()`, `.ProducesProblem()` for each error status.
+   - `.WithName()`, `.WithSummary()`, `.Produces<T>()` for the success response,
+     `.ProducesProblem()` for each error status.
 5. **Integration test** (`*.IntegrationTests`, copy `TodoItemsApiTests.cs`): real HTTP + real
    SQL Server via the shared `ApiFactory`, a fresh user per test with `factory.CreateClientFor()`. Cover: happy path, 401 without token, 403/404
    for another user's resource (IDOR), 400 invalid input, 409 for conflicts. Assert error
    responses with `ProblemAssert.IsProblemAsync(response, status, code)`, and assert
    DB state, not just status code. At least one error case per endpoint.
-6. If the frontend exists, regenerate its API client: `cd frontend && npm run api:generate`.
+6. The integration run fails `OpenApiContractTests` once and rewrites `backend/openapi/v1.json`.
+   Read that diff (it is the API change reviewers see), commit it, and if the frontend exists
+   regenerate its client: `cd frontend && npm run api:generate`.
 7. Run `node scripts/verify.mjs`.

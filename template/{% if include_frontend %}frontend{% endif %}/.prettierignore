@@ -1,0 +1,8 @@
+# Generated from backend/openapi/v1.json (npm run api:generate)
+src/app/core/api/generated/
+package-lock.json
+dist/
+coverage/
+.angular/
+playwright-report/
+test-results/

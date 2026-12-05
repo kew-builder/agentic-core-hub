@@ -1,5 +1,7 @@
-# Local dev + e2e dependencies. Integration tests do NOT use this file:
-# they start their own throwaway containers with Testcontainers.
+# Local dev dependencies: `docker compose up -d` starts SQL Server{% if use_redis %} and Redis{% endif %}.
+# The whole app (profile "app"): `docker compose --profile app up -d --build`{% if include_frontend %}
+# then open http://localhost:8080 (e2e tests run against exactly this){% endif %}.
+# Integration tests do NOT use this file: they start their own containers (Testcontainers).
 name: {{ project_slug }}
 
 services:
@@ -30,6 +32,42 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+{%- endif %}
+
+  api:
+    profiles: [app]
+    build: ./backend
+    environment:
+      # Development = apply migrations on start. Never use this compose file to deploy.
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Default: "Server=sqlserver,1433;Database={{ project_slug | replace('-', '_') }};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True"
+{%- if use_redis %}
+      ConnectionStrings__Redis: redis:6379
+{%- endif %}
+      # Local tokens only: signed with LOCAL_JWT_SIGNING_KEY (base64, 32+ bytes; `npm run e2e`
+      # sets a random one per run). Real environments validate tokens from the IdP.
+      Authentication__Schemes__Bearer__ValidIssuer: local-dev
+      Authentication__Schemes__Bearer__ValidAudiences__0: local-dev
+      Authentication__Schemes__Bearer__SigningKeys__0__Issuer: local-dev
+      Authentication__Schemes__Bearer__SigningKeys__0__Value: ${LOCAL_JWT_SIGNING_KEY:-}
+    ports:
+      - "127.0.0.1:5080:8080"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+{%- if use_redis %}
+      redis:
+        condition: service_healthy
+{%- endif %}
+{%- if include_frontend %}
+
+  web:
+    profiles: [app]
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - api
 {%- endif %}
 
 volumes:
