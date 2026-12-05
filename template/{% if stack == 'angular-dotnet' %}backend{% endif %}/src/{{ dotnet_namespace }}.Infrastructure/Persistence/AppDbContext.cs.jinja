@@ -1,0 +1,65 @@
+using {{ dotnet_namespace }}.Application.Abstractions;
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Domain.TodoItems;
+using Microsoft.EntityFrameworkCore;
+
+namespace {{ dotnet_namespace }}.Infrastructure.Persistence;
+
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider clock)
+    : DbContext(options), IAppDbContext
+{
+    public DbSet<TodoItem> TodoItems => Set<TodoItem>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        // All DateTime values are UTC. SQL Server's datetime2 has no kind, so without this
+        // values read back as Unspecified and serialize without "Z" (clients then treat them as local time).
+        configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+        configurationBuilder.Properties<DateTime?>().HaveConversion<UtcDateTimeConverter>();
+    }
+
+    public Task<Result> ExecuteInTransactionAsync(Func<CancellationToken, Task<Result>> work, CancellationToken cancellationToken = default)
+    {
+        // EnableRetryOnFailure forbids user-started transactions outside an execution
+        // strategy (it would throw). The strategy re-runs the whole delegate on a
+        // transient error, so the transaction and the work are retried together.
+        var strategy = Database.CreateExecutionStrategy();
+        return strategy.ExecuteAsync(async ct =>
+        {
+            ChangeTracker.Clear();
+            await using var transaction = await Database.BeginTransactionAsync(ct);
+            var result = await work(ct);
+            if (result.IsFailure)
+            {
+                await transaction.RollbackAsync(ct);
+                ChangeTracker.Clear();
+                return result;
+            }
+
+            await transaction.CommitAsync(ct);
+            return result;
+        }, cancellationToken);
+    }
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        foreach (var entry in ChangeTracker.Entries<Entity>())
+        {
+            if (entry.State == EntityState.Added)
+            {
+                entry.Entity.CreatedAt = now;
+                entry.Entity.UpdatedAt = now;
+            }
+            else if (entry.State == EntityState.Modified)
+            {
+                entry.Entity.UpdatedAt = now;
+            }
+        }
+
+        return base.SaveChangesAsync(cancellationToken);
+    }
+}

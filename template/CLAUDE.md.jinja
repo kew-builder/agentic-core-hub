@@ -40,31 +40,57 @@ backend/src/
 ```
 
 - Dependency direction is enforced by `ArchitectureTests`. Don't fight it; fix the design.
-- Use cases are plain handler classes registered in DI. No MediatR (commercial licence since v13).
+- Use cases are plain `sealed` handler classes (`XxxHandler.HandleAsync`) registered in
+  `Application/DependencyInjection.cs`. No MediatR (commercial licence since v13).
+- Handlers use `IAppDbContext` (EF Core `DbSet`) directly; no repository-per-entity layer (ADR 0002).
+- Copy the shape of `TodoItems` (Domain → Application → Api → tests) for new features,
+  then delete the sample when the project has real features.
 - Business rules live in Domain/Application, never in endpoints or EF configurations.
-- Return results/domain errors from handlers; map to HTTP in Api. Don't throw for expected failures.
+- Return results/domain errors from handlers; map to HTTP in Api. Don't throw for expected failures
+  (see §5 Error handling).
 
 ## 4. REST API
 
 - Routes: `/api/v1/<plural-kebab-noun>` e.g. `/api/v1/order-items/{id}`.
-- Status codes: 200 read, 201 + `Location` create, 204 delete/no body, 400 malformed,
-  401/403 auth, 404 missing, 409 conflict, 422 validation.
+- Status codes: 200 read, 201 + `Location` create, 204 delete/no body, 400 validation or
+  malformed body, 401/403 auth, 404 missing, 409 conflict, 500 unexpected (never on purpose).
 - Every error body is `ProblemDetails` (RFC 9457). Validation errors use `ValidationProblemDetails`.
 - Lists are paginated: `?page=1&pageSize=20`, `pageSize` max 100; response has `items`, `page`, `pageSize`, `totalCount`.
 - Every endpoint has OpenAPI summary, response types, and an explicit auth policy.
 - Breaking changes to an existing route need a new version or the `breaking` PR label.
 
-## 5. Database (SQL Server + EF Core)
+## 5. Error handling
+
+- Expected failures (invalid input, not found, conflict, forbidden) are `Error` values returned
+  through `Result`/`Result<T>` (`Domain/Common/Result.cs`). Put a feature's errors in
+  `<Feature>Errors.cs`. No custom exception types for them (ArchitectureTests check this).
+- HTTP mapping happens in one place only: `Error.ToProblem()` (`Api/Infrastructure/ResultExtensions.cs`).
+  Validation → 400 `ValidationProblemDetails`, NotFound → 404, Conflict → 409, Forbidden → 403.
+- Exceptions are for bugs and infrastructure failures. Let them propagate: `GlobalExceptionHandler`
+  turns them into a 500 ProblemDetails (no stack trace, no message) and logs them with the
+  `traceId` the client sees. `DbUpdateConcurrencyException` → 409 + warning log.
+- Never swallow exceptions. `catch (Exception)` / empty catch blocks fail the build (CA1031, RCS1075).
+  Catch only a specific exception you can actually handle, and log or rethrow.
+- Transactions: `db.ExecuteInTransactionAsync(...)`, never `Database.BeginTransaction` directly
+  (SQL Server retry-on-failure needs the execution strategy). The work may run twice: keep it idempotent.
+- Outgoing HTTP: register clients with `AddExternalHttpClient<…>()` only. It adds timeout, retry and
+  circuit breaker, and never retries POST/PUT/PATCH/DELETE.
+- Every endpoint has integration tests for its error cases, asserted with `ProblemAssert`
+  (status, `application/problem+json`, `traceId`, `code`).
+
+## 6. Database (SQL Server + EF Core)
 
 - Schema changes only via EF Core migrations, one migration per PR, named for intent
-  (`AddOrderCancellation`). Never hand-edit the database.
+  (`AddOrderCancellation`). Never hand-edit the database or a generated migration's logic.
+  From `backend/`: `dotnet tool restore` then
+  `dotnet ef migrations add <Name> -p src/{{ dotnet_namespace }}.Infrastructure -s src/{{ dotnet_namespace }}.Api -o Persistence/Migrations`.
 - Tables: PascalCase plural (EF default). Every table has `CreatedAt`, `UpdatedAt`
   (`datetime2`, UTC) and a `rowversion` column for optimistic concurrency.
 - Read queries: `AsNoTracking()` + projection (`Select`) to DTOs. No N+1: check generated SQL.
 - No string-concatenated SQL. `FromSql` with interpolation (parameterised) only when LINQ can't.
 - Destructive migrations (drop/rename column) need an ADR and a two-step rollout.
 
-## 6. Security
+## 7. Security
 
 - Secrets: `dotnet user-secrets` locally, environment variables in deployed envs.
   `.env` is git-ignored; only `.env.example` with placeholders is committed.
@@ -77,7 +103,7 @@ backend/src/
 {% if include_frontend %}- Angular: never `bypassSecurityTrust*`; never bind user data to `[innerHTML]`.
 {% endif %}- Log no secrets, tokens, or personal data.
 
-## 7. Tests
+## 8. Tests
 
 | Kind | Where | Rules |
 | --- | --- | --- |
@@ -87,13 +113,17 @@ backend/src/
 {% if include_frontend %}| Component | `frontend/src/**/*.spec.ts` | Vitest + Angular testing utilities. Test behaviour, not implementation. |
 | E2E | `frontend/e2e/` | Playwright against docker compose. Only main user flows. |
 {% endif %}
+- xUnit v3 on Microsoft.Testing.Platform. Assertions with Shouldly.
+- Integration tests share one `ApiFactory` (containers start once per run). Isolate data by
+  using a new user per test (`factory.CreateClientFor()`), never by depending on test order.
+- Auth in tests uses real signed JWTs (`TestTokens`), never a fake auth handler.
 - Test names state behaviour: `Cancel_order_that_is_shipped_returns_409`.
 - Each acceptance criterion in the spec maps to at least one named test.
 - Assert outcomes (returned values, rows in DB, HTTP body), not that a mock was called.
 - Cover the failure paths: invalid input, unauthorised, not found, conflict.
-- Coverage minimum: {{ coverage_backend }}% lines on Domain + Application{% if include_frontend %}, {{ coverage_frontend }}% on frontend{% endif %}.
+- Coverage minimum: {{ coverage_backend }}% lines on Domain + Application (unit + integration runs merged){% if include_frontend %}, {{ coverage_frontend }}% on frontend{% endif %}.
 {% if include_frontend %}
-## 8. Frontend (Angular)
+## 9. Frontend (Angular)
 
 - Standalone components, signals for state, `ChangeDetectionStrategy.OnPush`.
 - Typed reactive forms. No `any`.
@@ -101,7 +131,7 @@ backend/src/
   never hand-write DTOs that mirror backend types.
 - Feature folders: `src/app/features/<feature>/`. Shared UI in `src/app/shared/`.
 {% endif %}
-## 9. Commits and PRs
+## 10. Commits and PRs
 
 - Conventional Commits: `feat(api): add order cancel endpoint`, `fix(web): …`, `test: …`,
   `refactor: …`, `chore(deps): …`. One logical change per commit.
@@ -109,7 +139,7 @@ backend/src/
 - PR ≤ ~400 changed lines excluding generated files/migrations. Bigger → split.
 - PR body follows `.github/pull_request_template.md` completely, including the verify output.
 
-## 10. Where things are
+## 11. Where things are
 
 - How the human/agent loop works: `docs/workflow.md`
 - Architecture overview: `docs/architecture.md`; decisions: `docs/adr/`

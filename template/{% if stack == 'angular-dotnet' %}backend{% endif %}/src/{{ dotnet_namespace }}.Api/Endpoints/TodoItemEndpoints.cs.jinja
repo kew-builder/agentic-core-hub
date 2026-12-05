@@ -1,0 +1,72 @@
+using {{ dotnet_namespace }}.Api.Infrastructure;
+using {{ dotnet_namespace }}.Application.Common;
+using {{ dotnet_namespace }}.Application.TodoItems;
+using Microsoft.AspNetCore.Http.HttpResults;
+
+namespace {{ dotnet_namespace }}.Api.Endpoints;
+
+internal static class TodoItemEndpoints
+{
+    public static RouteGroupBuilder MapTodoItemEndpoints(this RouteGroupBuilder api)
+    {
+        var group = api.MapGroup("/todo-items").WithTags("TodoItems").RequireAuthorization();
+
+        group.MapGet("/", ListAsync)
+            .WithName("ListTodoItems")
+            .WithSummary("List the caller's todo items, newest first.")
+            .Validate<PageRequest>();
+
+        group.MapGet("/{id:guid}", GetAsync)
+            .WithName("GetTodoItem")
+            .WithSummary("Get one of the caller's todo items.")
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapPost("/", CreateAsync)
+            .WithName("CreateTodoItem")
+            .WithSummary("Create a todo item owned by the caller.")
+            .Validate<CreateTodoItemCommand>();
+
+        group.MapPost("/{id:guid}/complete", CompleteAsync)
+            .WithName("CompleteTodoItem")
+            .WithSummary("Mark a todo item as done.")
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapDelete("/{id:guid}", DeleteAsync)
+            .WithName("DeleteTodoItem")
+            .WithSummary("Delete a todo item.")
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        return api;
+    }
+
+    private static async Task<Ok<PagedResult<TodoItemDto>>> ListAsync(
+        [AsParameters] PageRequest page, ListTodoItemsHandler handler, CancellationToken ct) =>
+        TypedResults.Ok(await handler.HandleAsync(page, ct));
+
+    private static async Task<IResult> GetAsync(Guid id, GetTodoItemHandler handler, CancellationToken ct)
+    {
+        var result = await handler.HandleAsync(id, ct);
+        return result.IsSuccess ? TypedResults.Ok(result.Value) : result.Error!.ToProblem();
+    }
+
+    private static async Task<IResult> CreateAsync(CreateTodoItemCommand command, CreateTodoItemHandler handler, CancellationToken ct)
+    {
+        var result = await handler.HandleAsync(command, ct);
+        return result.IsSuccess
+            ? TypedResults.Created($"/api/v1/todo-items/{result.Value.Id}", result.Value)
+            : result.Error!.ToProblem();
+    }
+
+    private static async Task<IResult> CompleteAsync(Guid id, CompleteTodoItemHandler handler, CancellationToken ct)
+    {
+        var result = await handler.HandleAsync(id, ct);
+        return result.IsSuccess ? TypedResults.Ok(result.Value) : result.Error!.ToProblem();
+    }
+
+    private static async Task<IResult> DeleteAsync(Guid id, DeleteTodoItemHandler handler, CancellationToken ct)
+    {
+        var result = await handler.HandleAsync(id, ct);
+        return result.IsSuccess ? TypedResults.NoContent() : result.Error!.ToProblem();
+    }
+}

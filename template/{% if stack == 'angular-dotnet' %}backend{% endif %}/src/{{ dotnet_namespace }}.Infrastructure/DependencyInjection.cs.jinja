@@ -1,0 +1,38 @@
+using {{ dotnet_namespace }}.Application.Abstractions;
+using {{ dotnet_namespace }}.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace {{ dotnet_namespace }}.Infrastructure;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    {
+        var sql = configuration.GetConnectionString("Default")
+            ?? throw new InvalidOperationException(
+                "ConnectionStrings:Default is not set. Use `dotnet user-secrets` locally or an environment variable.");
+
+        // Retries transient SQL Server errors (failover, throttling, dropped connections).
+        // Manual transactions must go through IAppDbContext.ExecuteInTransactionAsync.
+        services.AddDbContext<AppDbContext>(o => o.UseSqlServer(sql, x => x.EnableRetryOnFailure()));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
+        services.AddSingleton(TimeProvider.System);
+
+        // HybridCache = in-process L1{% if use_redis %} + Redis L2 (shared across instances){% endif %}.
+        services.AddHybridCache(o => o.DefaultEntryOptions = new() { Expiration = TimeSpan.FromMinutes(5) });
+{%- if use_redis %}
+        var redis = configuration.GetConnectionString("Redis");
+        if (!string.IsNullOrWhiteSpace(redis))
+        {
+            services.AddStackExchangeRedisCache(o => o.Configuration = redis);
+        }
+{%- endif %}
+
+        // Outbound HTTP clients: register with services.AddExternalHttpClient<TClient, TImpl>(...)
+        // (see Http/ExternalHttpClient.cs) so every call gets retry + timeout + circuit breaker.
+        services.AddHealthChecks().AddDbContextCheck<AppDbContext>("sqlserver", tags: ["ready"]);
+        return services;
+    }
+}

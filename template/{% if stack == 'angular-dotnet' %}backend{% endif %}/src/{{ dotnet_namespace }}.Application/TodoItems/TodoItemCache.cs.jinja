@@ -1,0 +1,7 @@
+namespace {{ dotnet_namespace }}.Application.TodoItems;
+
+/// <summary>Cache keys include the owner so one user's entry can never serve another.</summary>
+internal static class TodoItemCache
+{
+    public static string Key(string ownerId, Guid id) => $"todo:{ownerId}:{id}";
+}

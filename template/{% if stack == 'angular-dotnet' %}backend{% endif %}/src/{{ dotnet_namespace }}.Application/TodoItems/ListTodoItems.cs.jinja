@@ -1,0 +1,25 @@
+using {{ dotnet_namespace }}.Application.Abstractions;
+using {{ dotnet_namespace }}.Application.Common;
+using Microsoft.EntityFrameworkCore;
+
+namespace {{ dotnet_namespace }}.Application.TodoItems;
+
+public sealed class ListTodoItemsHandler(IAppDbContext db, ICurrentUser user)
+{
+    public async Task<PagedResult<TodoItemDto>> HandleAsync(PageRequest page, CancellationToken ct)
+    {
+        var ownerId = user.UserId;
+        var query = db.TodoItems.AsNoTracking().Where(t => t.OwnerId == ownerId);
+
+        var total = await query.CountAsync(ct);
+        var items = await query
+            .OrderByDescending(t => t.CreatedAt)
+            .ThenBy(t => t.Id)
+            .Skip(page.Skip)
+            .Take(page.PageSize)
+            .Select(t => new TodoItemDto(t.Id, t.Title, t.IsDone, t.CreatedAt, t.CompletedAt))
+            .ToListAsync(ct);
+
+        return new PagedResult<TodoItemDto>(items, page.Page, page.PageSize, total);
+    }
+}

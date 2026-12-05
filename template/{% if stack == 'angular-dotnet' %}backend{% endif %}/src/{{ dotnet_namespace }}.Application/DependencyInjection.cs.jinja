@@ -1,0 +1,22 @@
+using FluentValidation;
+using {{ dotnet_namespace }}.Application.TodoItems;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace {{ dotnet_namespace }}.Application;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddApplication(this IServiceCollection services)
+    {
+        services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly, includeInternalTypes: true);
+
+        // Use cases: plain classes, one per operation. Register each new handler here.
+        services.AddScoped<CreateTodoItemHandler>();
+        services.AddScoped<GetTodoItemHandler>();
+        services.AddScoped<ListTodoItemsHandler>();
+        services.AddScoped<CompleteTodoItemHandler>();
+        services.AddScoped<DeleteTodoItemHandler>();
+
+        return services;
+    }
+}

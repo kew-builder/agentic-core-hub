@@ -1,0 +1,38 @@
+using {{ dotnet_namespace }}.Domain.Common;
+
+namespace {{ dotnet_namespace }}.UnitTests.Domain;
+
+public class ResultTests
+{
+    private static readonly Error SomeError = Error.NotFound("Thing.NotFound", "Thing not found.");
+
+    [Fact]
+    public void Value_converts_to_success()
+    {
+        Result<int> result = 42;
+
+        result.IsSuccess.ShouldBeTrue();
+        result.IsFailure.ShouldBeFalse();
+        result.Value.ShouldBe(42);
+        result.Error.ShouldBeNull();
+    }
+
+    [Fact]
+    public void Error_converts_to_failure_and_value_access_throws()
+    {
+        Result<int> result = SomeError;
+
+        result.IsFailure.ShouldBeTrue();
+        result.Error.ShouldBe(SomeError);
+        Should.Throw<InvalidOperationException>(() => result.Value);
+    }
+
+    [Fact]
+    public void Field_validation_error_carries_the_field_and_message()
+    {
+        var error = Error.Validation("Order.Quantity", "Quantity must be positive.", "Quantity");
+
+        error.Type.ShouldBe(ErrorType.Validation);
+        error.Fields!["Quantity"].ShouldBe(["Quantity must be positive."]);
+    }
+}

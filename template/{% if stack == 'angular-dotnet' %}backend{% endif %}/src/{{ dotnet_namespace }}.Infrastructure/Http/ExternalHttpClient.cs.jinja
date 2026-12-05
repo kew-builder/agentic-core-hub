@@ -1,0 +1,30 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http.Resilience;
+
+namespace {{ dotnet_namespace }}.Infrastructure.Http;
+
+/// <summary>The only way to register a client for an external HTTP service.</summary>
+public static class ExternalHttpClient
+{
+    /// <summary>
+    /// Typed HttpClient with the standard resilience pipeline (rate limiter, total timeout,
+    /// retry, circuit breaker, attempt timeout). Retries are limited to safe methods
+    /// (GET, HEAD, OPTIONS, TRACE): the default retries POST/PUT/PATCH/DELETE too, which can
+    /// create duplicates (two payments, two orders) when the first attempt actually succeeded.
+    /// </summary>
+    public static IHttpClientBuilder AddExternalHttpClient<TClient, TImplementation>(
+        this IServiceCollection services,
+        Action<HttpClient> configureClient,
+        Action<HttpStandardResilienceOptions>? configureResilience = null)
+        where TClient : class
+        where TImplementation : class, TClient
+    {
+        var builder = services.AddHttpClient<TClient, TImplementation>(configureClient);
+        builder.AddStandardResilienceHandler(options =>
+        {
+            options.Retry.DisableForUnsafeHttpMethods();
+            configureResilience?.Invoke(options);
+        });
+        return builder;
+    }
+}

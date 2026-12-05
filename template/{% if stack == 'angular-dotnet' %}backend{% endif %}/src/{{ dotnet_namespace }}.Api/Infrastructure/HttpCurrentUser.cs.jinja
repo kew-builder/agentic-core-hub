@@ -1,0 +1,10 @@
+using {{ dotnet_namespace }}.Application.Abstractions;
+
+namespace {{ dotnet_namespace }}.Api.Infrastructure;
+
+internal sealed class HttpCurrentUser(IHttpContextAccessor accessor) : ICurrentUser
+{
+    public string UserId =>
+        accessor.HttpContext?.User.FindFirst("sub")?.Value
+        ?? throw new InvalidOperationException("No authenticated user. Is the endpoint missing RequireAuthorization?");
+}

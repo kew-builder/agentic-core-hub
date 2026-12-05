@@ -1,0 +1,7 @@
+namespace {{ dotnet_namespace }}.Application.Abstractions;
+
+/// <summary>The authenticated caller. Implemented in Api from the JWT "sub" claim.</summary>
+public interface ICurrentUser
+{
+    string UserId { get; }
+}

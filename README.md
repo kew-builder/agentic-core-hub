@@ -4,7 +4,7 @@ Copier template for an **agentic software factory**: AI agents do ~80% of the wo
 (break down specs, write code and tests, verify, open PRs); the human does ~20%
 (specs, architecture decisions, review).
 
-Stack: **Angular + ASP.NET Core (.NET 10), Clean Architecture, EF Core, SQL Server, Redis, xUnit**.
+Stack: **Angular + ASP.NET Core (.NET 10 LTS), Clean Architecture, EF Core, SQL Server, Redis, xUnit v3**.
 
 ## Use it
 
@@ -36,14 +36,16 @@ hooks after generating. Read `copier.yml` `_tasks` if you want to check what run
 | Test guards | `scripts/test-guard.mjs` | Fails on skipped/focused tests, EF InMemory/SQLite fakes, or a drop in test count |
 | Coverage gate | `scripts/coverage-gate.mjs` + `quality.json` | Domain + Application only, so wiring code can't pad the number |
 | Pre-push gate | `.githooks/pre-push` | GitHub Free can't enforce branch protection on private repos; this is the substitute |
-| CI | `.github/workflows/ci.yml` | Guards + gitleaks now; backend/frontend jobs arrive with phases 2-3 |
+| Backend | `backend/` | .NET 10 LTS, Clean Architecture (Domain/Application/Infrastructure/Api), EF Core + SQL Server, JWT, ProblemDetails, HybridCache |
+| Backend tests | `backend/tests/` | xUnit v3: unit, architecture (NetArchTest), integration against real SQL Server/Redis via Testcontainers with real signed JWTs |
+| CI | `.github/workflows/ci.yml` | Guards, gitleaks, backend verify; frontend jobs arrive with phase 3 |
 | Human review | `docs/review-checklist.md` | 10-15 min per PR; tests first, then IDOR and design |
 | Process | `docs/workflow.md`, `docs/specs/`, `docs/adr/` | Spec → plan → test-first → verify → PR → review |
 
 ## Roadmap
 
-1. **Core** — rules, skills, hooks, guards, docs, CI skeleton *(this PR)*
-2. **Backend** — .NET solution (4 layers), sample feature, JWT, unit/integration/architecture tests, backend CI
+1. **Core** — rules, skills, hooks, guards, docs, CI skeleton ✅
+2. **Backend** — .NET 10 solution (4 layers), sample `TodoItems` feature, JWT, unit/integration/architecture tests, backend CI *(this PR)*
 3. **Frontend** — Angular app, generated API client, Vitest, Playwright e2e, frontend CI
 4. **Security** — dependency audit, Roslyn security analyzers, weekly Stryker mutation run
 
@@ -53,6 +55,9 @@ hooks after generating. Read `copier.yml` `_tasks` if you want to check what run
 pip install -r requirements-dev.txt
 pytest -q      # renders the template with several answer sets and tests the output
 ```
+
+CI also renders a project and runs its full `node scripts/verify.mjs`
+(needs .NET 10 SDK and Docker if you do that locally).
 
 Layout: everything under `template/` is rendered into new projects. Stack-specific
 folders use Jinja names (`{% if include_frontend %}frontend{% endif %}`) so one

@@ -1,0 +1,41 @@
+using {{ dotnet_namespace }}.Application.Common;
+using {{ dotnet_namespace }}.Application.TodoItems;
+using {{ dotnet_namespace }}.Domain.TodoItems;
+
+namespace {{ dotnet_namespace }}.UnitTests.Application;
+
+public class ValidatorTests
+{
+    [Theory]
+    [InlineData(1, 1, true)]
+    [InlineData(1, PageRequest.MaxPageSize, true)]
+    [InlineData(0, 20, false)]
+    [InlineData(1, 0, false)]
+    [InlineData(1, PageRequest.MaxPageSize + 1, false)]
+    public void PageRequest_bounds(int page, int pageSize, bool valid)
+    {
+        new PageRequestValidator().Validate(new PageRequest(page, pageSize)).IsValid.ShouldBe(valid);
+    }
+
+    [Fact]
+    public void PageRequest_skip_is_zero_based_offset()
+    {
+        new PageRequest(3, 20).Skip.ShouldBe(40);
+    }
+
+    [Theory]
+    [InlineData("Buy milk", true)]
+    [InlineData("", false)]
+    public void CreateTodoItem_title_rules(string title, bool valid)
+    {
+        new CreateTodoItemValidator().Validate(new CreateTodoItemCommand(title)).IsValid.ShouldBe(valid);
+    }
+
+    [Fact]
+    public void CreateTodoItem_rejects_title_over_max_length()
+    {
+        var command = new CreateTodoItemCommand(new string('x', TodoItem.TitleMaxLength + 1));
+
+        new CreateTodoItemValidator().Validate(command).IsValid.ShouldBeFalse();
+    }
+}
