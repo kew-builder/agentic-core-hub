@@ -5,16 +5,29 @@ description: Add a page or feature to the Angular frontend using standalone comp
 
 # Add an Angular feature
 
-1. Make sure the backend endpoint exists and its OpenAPI is current, then
-   `npm run api:generate`. Never hand-write DTOs.
-2. Create `src/app/features/<feature>/` with:
-   - a data service wrapping the generated client, exposing signals (or `resource`/`httpResource`),
-   - standalone components with `ChangeDetectionStrategy.OnPush`,
-   - typed reactive forms; validation messages for every rule the backend enforces,
-   - a lazy route in `<feature>.routes.ts`, guarded if it needs auth.
-3. Component tests (Vitest): render, interact, assert what the user sees.
-   Mock only HTTP (`provideHttpClientTesting`), not your own services.
-   Cover loading, empty, error and success states.
-4. If this is a main user flow, add one Playwright test in `e2e/`.
-5. No `any`, no `[innerHTML]` with user data, no `bypassSecurityTrust*`.
-6. Run `node scripts/verify.mjs`.
+Copy the shape of `src/app/features/todo-items/`. Test-first where it is behaviour.
+
+1. **API first.** The backend endpoint exists and `backend/openapi/v1.json` is current
+   (the backend `OpenApiContractTests` rewrites it). Then `npm run api:generate`.
+   Never edit `src/app/core/api/generated/`, never hand-write DTOs.
+2. **Service** `features/<feature>/<feature>.service.ts`: thin wrapper over the generated
+   functions (`api.invoke(listOrders, {...})`), returns Promises of generated types.
+3. **Page/components**: standalone, `ChangeDetectionStrategy.OnPush`, signals.
+   - Load data with `resource({ loader })`; render loading, error (with "Try again" →
+     `reload()`), empty and success states.
+   - Typed reactive form; client validators mirror every backend rule you know about, with a
+     message under the field (`aria-describedby`).
+   - Mutations: set a `saving` signal, `try { await ... } catch (e) { ... } finally { saving false }`.
+   - In `catch`: `applyServerErrors(form, e)` for 400 field errors; otherwise show `e.title` for
+     4xx that belong to this page (404/409). Do **not** handle 401/403/5xx/offline: the error
+     interceptor already did and rethrew. Never swallow errors.
+4. **Route**: lazy `features/<feature>/<feature>.routes.ts`, registered in `app.routes.ts`
+   under the `authGuard` route unless the page is public.
+5. **Component tests** (Vitest, `*.spec.ts` next to the code): real component + real
+   `HttpClient` + `errorInterceptor`, network faked with `provideHttpClientTesting`.
+   Cover: loading, empty, load error + retry, success, 400 field error under the field,
+   409/404 message. Assert what the user sees (DOM), not private state.
+6. **E2E** (`e2e/<feature>.spec.ts`) only for a main user flow: one happy path through the real
+   stack, plus its most likely error. Use `test` from `e2e/fixtures.ts` (fresh signed-in user).
+7. No `any`, no `[innerHTML]` with user data, no `bypassSecurityTrust*`, no tokens in `localStorage`.
+8. Run `node scripts/verify.mjs` (or `--scope=frontend` while iterating; `npm run e2e` needs Docker).

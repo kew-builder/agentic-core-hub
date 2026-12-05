@@ -1,0 +1,57 @@
+<h1>Todo items</h1>
+
+<form [formGroup]="form" (ngSubmit)="add()" novalidate>
+  <label for="title">New item</label>
+  <div class="row">
+    <input
+      id="title"
+      formControlName="title"
+      autocomplete="off"
+      [attr.aria-invalid]="form.controls.title.touched && form.controls.title.invalid"
+      aria-describedby="title-error"
+    />
+    <button type="submit" [disabled]="saving()">Add</button>
+  </div>
+  @let title = form.controls.title;
+  <p id="title-error" class="field-error" aria-live="polite">
+    @if (title.touched && title.errors; as errors) {
+      @if (errors['required']) {
+        Title is required.
+      } @else if (errors['maxlength']) {
+        Title can be at most {{ titleMaxLength }} characters.
+      } @else if (errors['server']) {
+        {{ errors['server'] }}
+      }
+    }
+  </p>
+  @if (formError(); as message) {
+    <p class="form-error" role="alert">{{ message }}</p>
+  }
+</form>
+
+@if (items.isLoading() && !items.hasValue()) {
+  <p>Loading…</p>
+} @else if (items.error()) {
+  <div class="load-error" role="alert">
+    <p>Could not load your items.</p>
+    <button type="button" (click)="items.reload()">Try again</button>
+  </div>
+} @else if (items.hasValue()) {
+  @let page = items.value();
+  @if (page.items.length === 0) {
+    <p>Nothing to do yet.</p>
+  } @else {
+    <ul class="items">
+      @for (item of page.items; track item.id) {
+        <li [class.done]="item.isDone">
+          <span class="title">{{ item.title }}</span>
+          @if (!item.isDone) {
+            <button type="button" (click)="complete(item)">Complete</button>
+          }
+          <button type="button" (click)="remove(item)">Delete</button>
+        </li>
+      }
+    </ul>
+    <p class="total">{{ page.totalCount }} item(s)</p>
+  }
+}

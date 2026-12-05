@@ -68,10 +68,12 @@ def test_core_files_exist(proj: Path):
 
 def test_no_unrendered_jinja(proj: Path):
     for f in proj.rglob("*"):
-        if f.is_file() and ".git" not in f.parts:
+        if f.is_file() and ".git" not in f.parts and f.suffix not in {".ico", ".png"}:
             text = f.read_text(encoding="utf-8")
             assert "{%" not in text, f
-            assert not re.search(r"(?<!\$)\{\{", text), f
+            # Angular templates use {{ }} themselves: only check files that are not Angular code.
+            if not ("frontend" in f.parts and f.suffix in {".ts", ".html"}):
+                assert not re.search(r"(?<!\$)\{\{", text), f
             assert not f.name.endswith(".jinja"), f
 
 
@@ -82,6 +84,28 @@ def test_values_are_substituted(proj: Path):
     assert json.loads((proj / "quality.json").read_text()) == {"coverage": {"backend": 80, "frontend": 70}}
     assert "@kew-builder" in (proj / ".github/CODEOWNERS").read_text()
     assert "name: acme-orders" in (proj / "docker-compose.yml").read_text()
+
+
+def test_frontend_and_api_contract(proj: Path):
+    fe = proj / "frontend"
+    for rel in [
+        "package.json", "package-lock.json", "angular.json", "playwright.config.ts", "Dockerfile",
+        "e2e/run.mjs", "e2e/todo-items.spec.ts", "src/app/app.config.ts",
+        "src/app/core/errors/error.interceptor.ts", "src/app/core/errors/apply-server-errors.ts",
+        "src/app/core/errors/global-error-handler.ts", "src/app/core/api/generated/functions.ts",
+        "src/app/features/todo-items/todo-items-page.ts",
+    ]:
+        assert (fe / rel).is_file(), rel
+    assert "<title>Acme Orders</title>" in (fe / "src/index.html").read_text()
+    assert "provideBrowserGlobalErrorListeners()" in (fe / "src/app/app.config.ts").read_text()
+    contract = json.loads((proj / "backend/openapi/v1.json").read_text())
+    assert contract["info"]["title"] == "AcmeOrders.Api | v1"
+    assert "/api/v1/todo-items" in contract["paths"]
+    compose = yaml.safe_load((proj / "docker-compose.yml").read_text())
+    assert compose["services"]["web"]["profiles"] == ["app"]
+    assert compose["services"]["api"]["build"] == "./backend"
+    ci = yaml.safe_load((proj / ".github/workflows/ci.yml").read_text())
+    assert "frontend" in ci["jobs"]
 
 
 def test_yaml_and_json_files_parse(proj: Path):
@@ -108,6 +132,11 @@ def test_backend_only(tmp_path: Path):
     claude = (p / "CLAUDE.md").read_text()
     assert "Angular" not in claude and "Redis" not in claude
     assert "redis" not in (p / "docker-compose.yml").read_text()
+    assert not (p / "frontend").exists()
+    compose = yaml.safe_load((p / "docker-compose.yml").read_text())
+    assert "web" not in compose["services"] and "api" in compose["services"]
+    assert "frontend" not in yaml.safe_load((p / ".github/workflows/ci.yml").read_text())["jobs"]
+    assert "api:generate" not in (p / "backend/tests/AcmeOrders.IntegrationTests/Contract/OpenApiContractTests.cs").read_text()
     assert "npm" not in (p / ".github/dependabot.yml").read_text()
     infra = (p / "backend/src/AcmeOrders.Infrastructure/AcmeOrders.Infrastructure.csproj").read_text()
     assert "StackExchangeRedis" not in infra
@@ -138,6 +167,9 @@ def test_slug_validation(tmp_path: Path, answer: str):
     ("scripts/verify.mjs", True),
     (".claude/settings.json", True),
     ("backend/tests/AcmeOrders.ArchitectureTests/LayerTests.cs", True),
+    ("backend/openapi/v1.json", True),
+    ("frontend/src/app/core/api/generated/functions.ts", True),
+    ("frontend/src/app/features/orders/orders-page.ts", False),
     ("backend/src/AcmeOrders.Domain/Order.cs", False),
     (".env.example", False),
     ("docs/specs/0001-x.md", False),
