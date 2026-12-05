@@ -13,6 +13,11 @@ indent_size = 4
 csharp_style_namespace_declarations = file_scoped:warning
 dotnet_diagnostic.CA2007.severity = none
 
+# No swallowed exceptions: an empty catch (RCS1075) or a catch-all that hides the
+# error (CA1031) fails the build. Unexpected exceptions go to GlobalExceptionHandler.
+dotnet_diagnostic.RCS1075.severity = error
+dotnet_diagnostic.CA1031.severity = error
+
 [*.md]
 trim_trailing_whitespace = false
 

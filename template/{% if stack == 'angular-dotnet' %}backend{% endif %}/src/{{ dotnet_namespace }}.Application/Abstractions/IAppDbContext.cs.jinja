@@ -1,3 +1,4 @@
+using {{ dotnet_namespace }}.Domain.Common;
 using {{ dotnet_namespace }}.Domain.TodoItems;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,4 +10,14 @@ public interface IAppDbContext
     DbSet<TodoItem> TodoItems { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <paramref name="work"/> in one database transaction: commits when it returns
+    /// success, rolls back when it returns a failure or throws. Use this instead of
+    /// <c>Database.BeginTransaction</c>: the SQL Server retry strategy rejects user-started
+    /// transactions, and this wraps the whole unit in the execution strategy so a
+    /// transient failure retries all of it.
+    /// <paramref name="work"/> can run more than once, so it must not call external services.
+    /// </summary>
+    Task<Result> ExecuteInTransactionAsync(Func<CancellationToken, Task<Result>> work, CancellationToken cancellationToken = default);
 }

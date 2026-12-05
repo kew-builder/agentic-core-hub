@@ -1,0 +1,73 @@
+using System.Net;
+using {{ dotnet_namespace }}.Infrastructure.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http.Resilience;
+
+namespace {{ dotnet_namespace }}.UnitTests.Infrastructure;
+
+public class ExternalHttpClientTests
+{
+    [Fact]
+    public async Task Get_is_retried_on_transient_failure()
+    {
+        var (client, server) = Build();
+
+        using var response = await client.Http.GetAsync("/items", TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        server.Calls.ShouldBe(4); // 1 attempt + 3 retries (standard pipeline default)
+    }
+
+    [Theory]
+    [InlineData("POST")]
+    [InlineData("PUT")]
+    [InlineData("PATCH")]
+    [InlineData("DELETE")]
+    public async Task Unsafe_methods_are_never_retried(string method)
+    {
+        var (client, server) = Build();
+
+        using var request = new HttpRequestMessage(new HttpMethod(method), "/items");
+        using var response = await client.Http.SendAsync(request, TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        server.Calls.ShouldBe(1);
+    }
+
+    private static (FakeClient Client, AlwaysUnavailable Server) Build()
+    {
+        var server = new AlwaysUnavailable();
+        var services = new ServiceCollection();
+        services
+            .AddExternalHttpClient<FakeClient, FakeClient>(
+                c => c.BaseAddress = new Uri("https://external.example"),
+                o => FastRetries(o))
+            .ConfigurePrimaryHttpMessageHandler(() => server);
+        var client = services.BuildServiceProvider().GetRequiredService<FakeClient>();
+        return (client, server);
+    }
+
+    private static void FastRetries(HttpStandardResilienceOptions o)
+    {
+        o.Retry.Delay = TimeSpan.Zero;
+        o.Retry.UseJitter = false;
+    }
+
+    internal sealed class FakeClient(HttpClient http)
+    {
+        public HttpClient Http { get; } = http;
+    }
+
+    private sealed class AlwaysUnavailable : HttpMessageHandler
+    {
+        private int _calls;
+
+        public int Calls => _calls;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
+    }
+}

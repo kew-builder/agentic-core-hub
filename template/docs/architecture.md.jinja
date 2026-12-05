@@ -23,10 +23,10 @@ Dependencies point inward. `ArchitectureTests` fail the build if they don't.
 ## Request flow (example: POST /api/v1/todo-items)
 
 1. JwtBearer validates the token (issuer, audience, lifetime, signature). No token → 401.
-2. `ValidationFilter<CreateTodoItemCommand>` runs FluentValidation. Invalid → 422 `ValidationProblemDetails`.
+2. `ValidationFilter<CreateTodoItemCommand>` runs FluentValidation. Invalid → 400 `ValidationProblemDetails`.
 3. `CreateTodoItemHandler` builds the entity through `TodoItem.Create` (domain rules), saves via `IAppDbContext`.
 4. The handler returns `Result<TodoItemDto>`. The endpoint maps success → 201 + Location, `Error` → ProblemDetails
-   (Validation 422, NotFound 404, Conflict 409) via `ResultExtensions.ToProblem`.
+   (Validation 400, NotFound 404, Conflict 409) via `ResultExtensions.ToProblem`.
 5. Anything unexpected → `GlobalExceptionHandler` → 500 ProblemDetails, logged; concurrency conflicts → 409.
 
 ## Conventions worth knowing

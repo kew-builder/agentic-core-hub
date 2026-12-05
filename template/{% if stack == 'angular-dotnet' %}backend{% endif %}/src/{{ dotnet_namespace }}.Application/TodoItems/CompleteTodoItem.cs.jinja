@@ -17,7 +17,7 @@ public sealed class CompleteTodoItemHandler(IAppDbContext db, ICurrentUser user,
         }
 
         var completed = item.Complete(clock.GetUtcNow().UtcDateTime);
-        if (!completed.IsSuccess)
+        if (completed.IsFailure)
         {
             return completed.Error!;
         }
