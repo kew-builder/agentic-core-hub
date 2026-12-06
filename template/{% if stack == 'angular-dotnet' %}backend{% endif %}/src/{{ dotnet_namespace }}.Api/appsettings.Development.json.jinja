@@ -5,6 +5,15 @@
       "Microsoft.EntityFrameworkCore.Database.Command": "Information"
     }
   },
+  "Authentication": {
+    "Schemes": {
+      "Bearer": {
+        "Authority": "http://localhost:8081/realms/{{ project_slug }}",
+        "ValidAudiences": ["{{ project_slug }}-api"],
+        "RequireHttpsMetadata": false
+      }
+    }
+  },
   "ConnectionStrings": {
 {%- if use_redis %}
     "Redis": "localhost:6379"

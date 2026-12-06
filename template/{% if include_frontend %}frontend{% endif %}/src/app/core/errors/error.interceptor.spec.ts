@@ -1,9 +1,8 @@
 import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import { AuthService } from '../auth/auth.service';
+import { FakeAuth, provideFakeAuth } from '../../../testing/fake-auth';
 import { NotificationService } from '../notifications/notification.service';
 import { ApiError } from './api-error';
 import { errorInterceptor } from './error.interceptor';
@@ -12,11 +11,13 @@ describe('errorInterceptor', () => {
   let http: HttpClient;
   let backend: HttpTestingController;
   let notifications: NotificationService;
+  let auth: FakeAuth;
 
   beforeEach(() => {
+    auth = new FakeAuth();
     TestBed.configureTestingModule({
       providers: [
-        provideRouter([]),
+        provideFakeAuth(auth),
         provideHttpClient(withInterceptors([errorInterceptor])),
         provideHttpClientTesting(),
       ],
@@ -63,16 +64,12 @@ describe('errorInterceptor', () => {
     expect(notifications.toasts()).toEqual([]);
   });
 
-  it('on 401 signs out and goes to login with a return url', async () => {
-    const auth = TestBed.inject(AuthService);
-    auth.signIn('expired-token');
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-
+  it('on 401 sends the user to sign in again', async () => {
     const error = await failWith(401);
 
     expect(error).toBeInstanceOf(ApiError);
-    expect(auth.isSignedIn()).toBe(false);
-    expect(navigate).toHaveBeenCalledWith(['/login'], { queryParams: { returnUrl: '/' } });
+    expect(auth.signIn).toHaveBeenCalledOnce();
+    expect(notifications.toasts()).toEqual([]);
   });
 
   it('on 403 tells the user they lack permission', async () => {

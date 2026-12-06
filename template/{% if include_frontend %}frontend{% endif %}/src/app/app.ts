@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { Title } from '@angular/platform-browser';
-import { Router, RouterLink, RouterOutlet } from '@angular/router';
+import { RouterLink, RouterOutlet } from '@angular/router';
 import { AuthService } from './core/auth/auth.service';
 import { Toasts } from './core/notifications/toasts';
 
@@ -12,7 +12,10 @@ import { Toasts } from './core/notifications/toasts';
     <header>
       <a routerLink="/" class="brand">{{ appName }}</a>
       @if (auth.isSignedIn()) {
-        <button type="button" (click)="signOut()">Sign out</button>
+        <span class="user">
+          {{ auth.userName() }}
+          <button type="button" (click)="auth.signOut()">Sign out</button>
+        </span>
       }
     </header>
     <main>
@@ -33,6 +36,11 @@ import { Toasts } from './core/notifications/toasts';
       text-decoration: none;
       color: inherit;
     }
+    .user {
+      display: flex;
+      gap: 0.75rem;
+      align-items: center;
+    }
     main {
       max-width: 40rem;
       margin: 0 auto;
@@ -42,12 +50,6 @@ import { Toasts } from './core/notifications/toasts';
 })
 export class App {
   protected readonly auth = inject(AuthService);
-  private readonly router = inject(Router);
   /** The project name, set once in index.html. */
   protected readonly appName = inject(Title).getTitle();
-
-  protected signOut(): void {
-    this.auth.signOut();
-    void this.router.navigate(['/login']);
-  }
 }

@@ -67,6 +67,9 @@ if (existsSync(frontend) && ['all', 'frontend'].includes(scope)) {
   if (!existsSync(path.join(frontend, 'node_modules'))) step('frontend: install', 'npm', ['ci'], frontend);
   rmSync(path.join(frontend, 'coverage'), { recursive: true, force: true });
   step('frontend: lint + generated API client up to date', 'npm', ['run', 'lint'], frontend);
+  // Shipped (non-dev) packages with a known high/critical vulnerability fail the gate,
+  // like NuGet audit does for the backend. Dev-only advisories come in via Dependabot.
+  step('frontend: dependency audit (runtime packages, high+)', 'npm', ['audit', '--omit=dev', '--audit-level=high'], frontend);
   step('frontend: build', 'npm', ['run', 'build'], frontend);
   if (step('frontend: unit tests + coverage', 'npm', ['run', 'test:ci'], frontend)) {
     step('frontend: coverage gate', 'node', [

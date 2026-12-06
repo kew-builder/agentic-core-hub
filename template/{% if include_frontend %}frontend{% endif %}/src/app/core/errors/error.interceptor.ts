@@ -1,6 +1,5 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { NotificationService } from '../notifications/notification.service';
@@ -8,14 +7,13 @@ import { ApiError } from './api-error';
 
 /**
  * The one place for error handling that every page shares:
- * 401 → sign out + login page, 403 → "no permission", 0/5xx → toast with traceId.
+ * 401 → sign in again at the identity provider, 403 → "no permission", 0/5xx → toast with traceId.
  * Everything else (400 field errors, 404, 409) belongs to the calling component.
  *
  * Always rethrows (as ApiError). Never swallow with EMPTY/of(null): the caller would
  * never leave its loading state and the user would stare at a spinner.
  */
 export const errorInterceptor: HttpInterceptorFn = (req, next) => {
-  const router = inject(Router);
   const auth = inject(AuthService);
   const notifications = inject(NotificationService);
 
@@ -25,8 +23,8 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
       const error = ApiError.fromHttp(e);
 
       if (error.status === 401) {
-        auth.signOut();
-        void router.navigate(['/login'], { queryParams: { returnUrl: router.url } });
+        // Token expired or revoked and refresh failed: the session is over.
+        auth.signIn();
       } else if (error.status === 403) {
         notifications.error('You do not have permission to do that.');
       } else if (error.status === 0) {

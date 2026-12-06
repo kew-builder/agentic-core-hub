@@ -1,46 +1,28 @@
-import { Injectable, computed, signal } from '@angular/core';
-
-const storageKey = 'access_token';
+import { Injectable, computed, inject } from '@angular/core';
+import { OidcSecurityService } from 'angular-auth-oidc-client';
 
 /**
- * Holds the access token (a JWT from your identity provider) for this browser tab.
- *
- * The API only validates tokens; it never issues them. To go live, replace signIn()
- * callers with your provider's sign-in flow (OIDC authorization code + PKCE, e.g.
- * Entra ID or Keycloak) and keep this service as the single place the token lives.
+ * The app's view of the signed-in user. Sign-in is done by the identity provider
+ * (Keycloak locally) with authorization code + PKCE; the API only validates the token.
+ * Tokens live in sessionStorage (library default): never move them to localStorage.
  */
 @Injectable({ providedIn: 'root' })
 export class AuthService {
-  private readonly _token = signal<string | null>(read());
-  readonly token = this._token.asReadonly();
-  readonly isSignedIn = computed(() => this._token() !== null);
+  private readonly oidc = inject(OidcSecurityService);
 
-  signIn(token: string): void {
-    write(token);
-    this._token.set(token);
+  readonly isSignedIn = computed(() => this.oidc.authenticated().isAuthenticated);
+  readonly userName = computed(() => {
+    const claims = this.oidc.userData().userData as { preferred_username?: string } | null;
+    return claims?.preferred_username ?? null;
+  });
+
+  /** Redirects to the identity provider's login page. */
+  signIn(): void {
+    this.oidc.authorize();
   }
 
+  /** Ends the session at the identity provider too, then returns to the app. */
   signOut(): void {
-    write(null);
-    this._token.set(null);
-  }
-}
-
-// sessionStorage: survives reloads, dies with the tab, not shared across tabs.
-// Storage can throw (privacy modes), so treat it as best-effort.
-function read(): string | null {
-  try {
-    return sessionStorage.getItem(storageKey);
-  } catch {
-    return null;
-  }
-}
-
-function write(token: string | null): void {
-  try {
-    if (token === null) sessionStorage.removeItem(storageKey);
-    else sessionStorage.setItem(storageKey, token);
-  } catch {
-    // Token still lives in memory for this page.
+    this.oidc.logoff().subscribe();
   }
 }

@@ -26,7 +26,7 @@ jobs:
       - name: docker compose config is valid
         run: |
           copier copy --trust --defaults -d project_name="Ci Check" . /tmp/ci-check
-          cd /tmp/ci-check && MSSQL_SA_PASSWORD=x docker compose config -q
+          cd /tmp/ci-check && MSSQL_SA_PASSWORD=x KEYCLOAK_ADMIN_PASSWORD=x docker compose --profile app config -q
 
   generated-project:
     # Render the template with default answers and run the generated project's own
@@ -54,3 +54,18 @@ jobs:
       - name: Verify generated project
         working-directory: /tmp/acme
         run: node scripts/verify.mjs
+
+  guards-catch-cheating:
+    # Phase 4 acceptance: a PR that commits a secret, skips a test or deletes tests
+    # must turn the generated project's guards red.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install -r requirements-dev.txt
+      - run: bash .github/scripts/prove-guards.sh

@@ -32,9 +32,9 @@ Dependencies point inward. `ArchitectureTests` fail the build if they don't.
 {% if include_frontend %}## Errors in the browser
 
 ```
-HttpClient ─▶ authInterceptor (adds token for /api only)
+HttpClient ─▶ OIDC authInterceptor (adds token for /api/ only)
            ─▶ errorInterceptor: HttpErrorResponse → ApiError (status, title, code, traceId, fieldErrors)
-                 401 → sign out + /login · 403 → toast · 0/5xx → toast with traceId
+                 401 → sign in again · 403 → toast · 0/5xx → toast with traceId
                  always rethrows
            ─▶ component: 400 → applyServerErrors(form) · 404/409 → message + reload · finally: stop loading
 uncaught ─▶ GlobalErrorHandler (needs provideBrowserGlobalErrorListeners) → console + toast
@@ -46,8 +46,9 @@ uncaught ─▶ GlobalErrorHandler (needs provideBrowserGlobalErrorListeners) �
 - **Ownership is part of every query.** Another user's resource returns 404, so ids cannot be probed.
 - **Audit + concurrency on every table.** `CreatedAt`/`UpdatedAt` set in `AppDbContext.SaveChangesAsync`;
   `RowVersion` gives optimistic concurrency.
-- **Auth comes from an external IdP.** Production sets `Authentication:Schemes:Bearer:Authority`
-  and `ValidAudiences`. Locally, `dotnet user-jwts create` issues tokens.
+- **Auth comes from Keycloak (ADR 0003).** The API sets `Authentication:Schemes:Bearer:Authority`
+  (the realm URL) and `ValidAudiences`; locally the realm runs in docker compose.{% if include_frontend %}
+  The browser signs in with OIDC code flow + PKCE and sends the access token to `/api/` only.{% endif %}
 - **Migrations:** applied automatically only in Development. Deployments apply them in the
   release pipeline (`dotnet ef migrations bundle` or `dotnet ef migrations script --idempotent`).
 

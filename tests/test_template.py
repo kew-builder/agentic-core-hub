@@ -81,7 +81,8 @@ def test_values_are_substituted(proj: Path):
     claude = (proj / "CLAUDE.md").read_text()
     assert "AcmeOrders.Domain" in claude
     assert "SQL Server" in claude and "Postgres" not in claude
-    assert json.loads((proj / "quality.json").read_text()) == {"coverage": {"backend": 80, "frontend": 70}}
+    assert json.loads((proj / "quality.json").read_text()) == {
+        "coverage": {"backend": 80, "frontend": 70}, "mutation": {"backend": 50}}
     assert "@kew-builder" in (proj / ".github/CODEOWNERS").read_text()
     assert "name: acme-orders" in (proj / "docker-compose.yml").read_text()
 
@@ -103,9 +104,34 @@ def test_frontend_and_api_contract(proj: Path):
     assert "/api/v1/todo-items" in contract["paths"]
     compose = yaml.safe_load((proj / "docker-compose.yml").read_text())
     assert compose["services"]["web"]["profiles"] == ["app"]
+    assert compose["services"]["web"]["environment"]["KEYCLOAK_URL"] == "http://localhost:8081"
+    auth = json.loads((fe / "public/auth-config.json").read_text())
+    assert auth == {"authority": "http://localhost:8081/realms/acme-orders", "clientId": "acme-orders-web"}
+    assert 'ngCspNonce="CSP_NONCE"' in (fe / "src/index.html").read_text()
+    csp = (fe / "default.conf.template").read_text()
+    assert "'nonce-$request_id'" in csp and "unsafe-inline" not in csp
     assert compose["services"]["api"]["build"] == "./backend"
     ci = yaml.safe_load((proj / ".github/workflows/ci.yml").read_text())
     assert "frontend" in ci["jobs"]
+
+
+def test_keycloak_realm_and_security_workflows(proj: Path):
+    realm = json.loads((proj / "keycloak/realm.json").read_text())
+    assert realm["realm"] == "acme-orders" and "users" not in realm
+    (client,) = realm["clients"]
+    assert client["publicClient"] and not client["directAccessGrantsEnabled"]
+    assert client["attributes"]["pkce.code.challenge.method"] == "S256"
+    assert client["protocolMappers"][0]["config"]["included.custom.audience"] == "acme-orders-api"
+    dev = json.loads((proj / "backend/src/AcmeOrders.Api/appsettings.Development.json").read_text())
+    assert dev["Authentication"]["Schemes"]["Bearer"]["Authority"] == "http://localhost:8081/realms/acme-orders"
+    compose = yaml.safe_load((proj / "docker-compose.yml").read_text())
+    assert compose["services"]["api"]["depends_on"]["keycloak"]["condition"] == "service_healthy"
+    mutation = yaml.safe_load((proj / ".github/workflows/mutation.yml").read_text())
+    assert mutation["jobs"]["stryker"]["strategy"]["matrix"]["project"] == [
+        "AcmeOrders.Domain.csproj", "AcmeOrders.Application.csproj"]
+    stryker = json.loads((proj / "backend/stryker-config.json").read_text())["stryker-config"]
+    assert stryker["test-runner"] == "mtp" and stryker["solution"] == "AcmeOrders.slnx"
+    assert "--omit=dev" in (proj / "scripts/verify.mjs").read_text()
 
 
 def test_yaml_and_json_files_parse(proj: Path):
@@ -168,6 +194,7 @@ def test_slug_validation(tmp_path: Path, answer: str):
     (".claude/settings.json", True),
     ("backend/tests/AcmeOrders.ArchitectureTests/LayerTests.cs", True),
     ("backend/openapi/v1.json", True),
+    ("backend/stryker-config.json", True),
     ("frontend/src/app/core/api/generated/functions.ts", True),
     ("frontend/src/app/features/orders/orders-page.ts", False),
     ("backend/src/AcmeOrders.Domain/Order.cs", False),
