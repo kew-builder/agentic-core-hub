@@ -3,8 +3,8 @@
 ## Shape
 
 ```
-{% if include_frontend %}  Browser ── frontend/ (Angular, generated API client)
-              │ HTTPS + JWT
+{% if include_frontend %}  Browser ── frontend/ (Angular 22, client generated from backend/openapi/v1.json)
+              │ HTTPS + JWT, same origin /api (ng serve proxy / nginx)
               ▼
 {% endif %}  {{ dotnet_namespace }}.Api             endpoints, JWT auth, ProblemDetails, validation filter
       │                         composition root (wires everything)
@@ -29,7 +29,18 @@ Dependencies point inward. `ArchitectureTests` fail the build if they don't.
    (Validation 400, NotFound 404, Conflict 409) via `ResultExtensions.ToProblem`.
 5. Anything unexpected → `GlobalExceptionHandler` → 500 ProblemDetails, logged; concurrency conflicts → 409.
 
-## Conventions worth knowing
+{% if include_frontend %}## Errors in the browser
+
+```
+HttpClient ─▶ authInterceptor (adds token for /api only)
+           ─▶ errorInterceptor: HttpErrorResponse → ApiError (status, title, code, traceId, fieldErrors)
+                 401 → sign out + /login · 403 → toast · 0/5xx → toast with traceId
+                 always rethrows
+           ─▶ component: 400 → applyServerErrors(form) · 404/409 → message + reload · finally: stop loading
+uncaught ─▶ GlobalErrorHandler (needs provideBrowserGlobalErrorListeners) → console + toast
+```
+
+{% endif %}## Conventions worth knowing
 
 - **Expected failures are values, not exceptions.** Handlers return `Result`; exceptions mean bugs or outages.
 - **Ownership is part of every query.** Another user's resource returns 404, so ids cannot be probed.

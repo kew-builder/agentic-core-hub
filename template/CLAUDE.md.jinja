@@ -6,7 +6,7 @@ These rules are hard requirements. CI enforces most of them; if CI and this file
 disagree, stop and ask.
 
 Stack: ASP.NET Core {{ dotnet_version }} Web API (Clean Architecture, EF Core,
-SQL Server{% if use_redis %}, Redis{% endif %}, xUnit){% if include_frontend %} + Angular (standalone, signals, Vitest, Playwright){% endif %}.
+SQL Server{% if use_redis %}, Redis{% endif %}, xUnit){% if include_frontend %} + Angular 22 (standalone, signals, zoneless, Vitest, Playwright){% endif %}.
 
 ## 1. Workflow (mandatory)
 
@@ -56,7 +56,11 @@ backend/src/
   malformed body, 401/403 auth, 404 missing, 409 conflict, 500 unexpected (never on purpose).
 - Every error body is `ProblemDetails` (RFC 9457). Validation errors use `ValidationProblemDetails`.
 - Lists are paginated: `?page=1&pageSize=20`, `pageSize` max 100; response has `items`, `page`, `pageSize`, `totalCount`.
-- Every endpoint has OpenAPI summary, response types, and an explicit auth policy.
+- Every endpoint has OpenAPI summary, response types (`.Produces<T>()` for success when the
+  handler returns `IResult`), and an explicit auth policy.
+- `backend/openapi/v1.json` is the API contract. When endpoints change, the integration test
+  `OpenApiContractTests` fails once and rewrites it: review that diff and commit it{% if include_frontend %},
+  then run `npm run api:generate` in `frontend/`{% endif %}. Never edit the file by hand.
 - Breaking changes to an existing route need a new version or the `breaking` PR label.
 
 ## 5. Error handling
@@ -77,6 +81,17 @@ backend/src/
   circuit breaker, and never retries POST/PUT/PATCH/DELETE.
 - Every endpoint has integration tests for its error cases, asserted with `ProblemAssert`
   (status, `application/problem+json`, `traceId`, `code`).
+{%- if include_frontend %}
+- Angular (`frontend/src/app/core/errors/`):
+  - `errorInterceptor` is the only shared handler: 401 → sign out + `/login`, 403 → "no permission"
+    toast, 0/5xx → toast with `traceId`. It converts every failure to `ApiError` and **always
+    rethrows**. Never `catchError(() => EMPTY)` / `of(null)`: the page would stay "loading" forever.
+  - Components handle only their own errors: 400 field errors with `applyServerErrors(form, error)`
+    (shows them under the right field), 404/409 with a message + reload. Always leave loading/saving
+    state in `finally`.
+  - Uncaught errors reach `GlobalErrorHandler`. Keep `provideBrowserGlobalErrorListeners()` in
+    `app.config.ts`, or errors in promises and event listeners are lost.
+{%- endif %}
 
 ## 6. Database (SQL Server + EF Core)
 
@@ -111,7 +126,7 @@ backend/src/
 | Integration | `backend/tests/*.IntegrationTests` | Real HTTP via `WebApplicationFactory`, real SQL Server{% if use_redis %}/Redis{% endif %} via Testcontainers. |
 | Architecture | `backend/tests/*.ArchitectureTests` | Layer rules. Do not edit to make code pass. |
 {% if include_frontend %}| Component | `frontend/src/**/*.spec.ts` | Vitest + Angular testing utilities. Test behaviour, not implementation. |
-| E2E | `frontend/e2e/` | Playwright against docker compose. Only main user flows. |
+| E2E | `frontend/e2e/` | Playwright against the whole stack in docker compose (`npm run e2e`). Main user flows + one error case each (server field error, API down). |
 {% endif %}
 - xUnit v3 on Microsoft.Testing.Platform. Assertions with Shouldly.
 - Integration tests share one `ApiFactory` (containers start once per run). Isolate data by
@@ -125,11 +140,20 @@ backend/src/
 {% if include_frontend %}
 ## 9. Frontend (Angular)
 
-- Standalone components, signals for state, `ChangeDetectionStrategy.OnPush`.
-- Typed reactive forms. No `any`.
-- API client is generated from the backend OpenAPI document (`npm run api:generate`);
-  never hand-write DTOs that mirror backend types.
-- Feature folders: `src/app/features/<feature>/`. Shared UI in `src/app/shared/`.
+- Standalone components, signals for state (`resource()` for loading data), `ChangeDetectionStrategy.OnPush`
+  (lint enforces it). Zoneless: no zone.js.
+- Typed reactive forms (`FormGroup` with `nonNullable` controls). No `any` (lint error).
+- API client is generated into `src/app/core/api/generated/` from `backend/openapi/v1.json`
+  (`npm run api:generate`). Never edit it, never hand-write DTOs. `npm run lint` fails when it is stale.
+  Features wrap it in a small `<feature>.service.ts` (see `features/todo-items/`).
+- Calls go to relative `/api/...` (proxied by `ng serve` and nginx), so the auth interceptor
+  sends the token to our API only.
+- Auth: `core/auth/AuthService` holds the IdP token; routes use `authGuard`. Never store tokens in
+  `localStorage`, never build a login/password form.
+- Feature folders: `src/app/features/<feature>/` with lazy routes. Copy `features/todo-items/`.
+- Component tests use the real component, real `HttpClient` and real interceptors; only the
+  network is faked (`provideHttpClientTesting`). Cover loading, empty, error and success states.
+- Formatting is Prettier (`npm run format`); `npm run lint` checks it.
 {% endif %}
 ## 10. Commits and PRs
 
