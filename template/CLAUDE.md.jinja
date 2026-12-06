@@ -83,7 +83,7 @@ backend/src/
   (status, `application/problem+json`, `traceId`, `code`).
 {%- if include_frontend %}
 - Angular (`frontend/src/app/core/errors/`):
-  - `errorInterceptor` is the only shared handler: 401 → sign out + `/login`, 403 → "no permission"
+  - `errorInterceptor` is the only shared handler: 401 → sign in again (Keycloak), 403 → "no permission"
     toast, 0/5xx → toast with `traceId`. It converts every failure to `ApiError` and **always
     rethrows**. Never `catchError(() => EMPTY)` / `of(null)`: the page would stay "loading" forever.
   - Components handle only their own errors: 400 field errors with `applyServerErrors(form, error)`
@@ -110,13 +110,22 @@ backend/src/
 - Secrets: `dotnet user-secrets` locally, environment variables in deployed envs.
   `.env` is git-ignored; only `.env.example` with placeholders is committed.
 - AuthN: JWT bearer validating issuer, audience, lifetime and signing key. Tokens come
-  from an external identity provider; do not build login/password storage.
+  from the identity provider (Keycloak; local realm in `keycloak/realm.json`, ADR 0003).
+  Do not build login/password storage, do not add users or secrets to the realm file.
+  Roles/permissions come from token claims; add an authorization policy, never check
+  claims by hand inside handlers.
 - AuthZ: a fallback policy requires an authenticated user on every endpoint.
   Public endpoints must say `.AllowAnonymous()` explicitly.
 - Check resource ownership on every read/write by id (prevent IDOR). Write a test for it.
 - Validate every request with FluentValidation before it reaches a handler.
 {% if include_frontend %}- Angular: never `bypassSecurityTrust*`; never bind user data to `[innerHTML]`.
-{% endif %}- Log no secrets, tokens, or personal data.
+- The web app is served with a strict Content-Security-Policy (`frontend/default.conf.template`):
+  no inline `<script>`, no `style="..."` attributes, no `eval`, no third-party script/CSS URLs.
+  Angular adds the per-response nonce itself (`ngCspNonce` in `index.html`). Never loosen the CSP
+  (`unsafe-inline`, `unsafe-eval`, `*`) to make something work; e2e fails on any violation.
+{% endif %}- Dependencies: NuGet audit (build) and `npm audit` on runtime packages (verify) fail on
+  high/critical advisories. Update the package; do not suppress the advisory.
+- Log no secrets, tokens, or personal data.
 
 ## 8. Tests
 
@@ -136,6 +145,8 @@ backend/src/
 - Each acceptance criterion in the spec maps to at least one named test.
 - Assert outcomes (returned values, rows in DB, HTTP body), not that a mock was called.
 - Cover the failure paths: invalid input, unauthorised, not found, conflict.
+- Mutation testing (Stryker.NET, `.github/workflows/mutation.yml`) runs weekly on Domain and
+  Application. A low score means tests that run code without checking it: strengthen the asserts.
 - Coverage minimum: {{ coverage_backend }}% lines on Domain + Application (unit + integration runs merged){% if include_frontend %}, {{ coverage_frontend }}% on frontend{% endif %}.
 {% if include_frontend %}
 ## 9. Frontend (Angular)
@@ -146,10 +157,13 @@ backend/src/
 - API client is generated into `src/app/core/api/generated/` from `backend/openapi/v1.json`
   (`npm run api:generate`). Never edit it, never hand-write DTOs. `npm run lint` fails when it is stale.
   Features wrap it in a small `<feature>.service.ts` (see `features/todo-items/`).
-- Calls go to relative `/api/...` (proxied by `ng serve` and nginx), so the auth interceptor
-  sends the token to our API only.
-- Auth: `core/auth/AuthService` holds the IdP token; routes use `authGuard`. Never store tokens in
-  `localStorage`, never build a login/password form.
+- Calls go to relative `/api/...` (proxied by `ng serve` and nginx); the OIDC interceptor
+  sends the token to `/api/` only (`secureRoutes`).
+- Auth: OIDC code flow + PKCE with `angular-auth-oidc-client` (`core/auth/`). Settings come from
+  `/auth-config.json` at runtime. Protect routes with `autoLoginPartialRoutesGuard`; read the user
+  from `AuthService`. Never store tokens in `localStorage`, never build a login/password form.
+- Unit tests fake auth with `provideFakeAuth()` (`src/testing/`); e2e signs in through the real
+  Keycloak page with a fresh user (`e2e/fixtures.ts`).
 - Feature folders: `src/app/features/<feature>/` with lazy routes. Copy `features/todo-items/`.
 - Component tests use the real component, real `HttpClient` and real interceptors; only the
   network is faked (`provideHttpClientTesting`). Cover loading, empty, error and success states.

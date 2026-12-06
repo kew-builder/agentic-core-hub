@@ -1,4 +1,5 @@
-# Local dev dependencies: `docker compose up -d` starts SQL Server{% if use_redis %} and Redis{% endif %}.
+# Local dev dependencies: `docker compose up -d` starts SQL Server{% if use_redis %}, Redis{% endif %} and Keycloak
+# (identity provider, admin console http://localhost:8081, realm "{{ project_slug }}").
 # The whole app (profile "app"): `docker compose --profile app up -d --build`{% if include_frontend %}
 # then open http://localhost:8080 (e2e tests run against exactly this){% endif %}.
 # Integration tests do NOT use this file: they start their own containers (Testcontainers).
@@ -34,6 +35,32 @@ services:
       retries: 5
 {%- endif %}
 
+  keycloak:
+    # Local identity provider. The realm (clients, audience mapper) is imported from
+    # keycloak/realm.json on start; it has no users: create them in the admin console
+    # (e2e tests create a random user per test through the admin API).
+    image: quay.io/keycloak/keycloak:26.8
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      # Browsers reach Keycloak on localhost:8081; containers reach it as keycloak:8080.
+      # BACKCHANNEL_DYNAMIC keeps the token issuer = localhost:8081 for both.
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+    healthcheck:
+      # The image has no curl: ask the management port with bash.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
   api:
     profiles: [app]
     build: ./backend
@@ -44,15 +71,15 @@ services:
 {%- if use_redis %}
       ConnectionStrings__Redis: redis:6379
 {%- endif %}
-      # Local tokens only: signed with LOCAL_JWT_SIGNING_KEY (base64, 32+ bytes; `npm run e2e`
-      # sets a random one per run). Real environments validate tokens from the IdP.
-      Authentication__Schemes__Bearer__ValidIssuer: local-dev
-      Authentication__Schemes__Bearer__ValidAudiences__0: local-dev
-      Authentication__Schemes__Bearer__SigningKeys__0__Issuer: local-dev
-      Authentication__Schemes__Bearer__SigningKeys__0__Value: ${LOCAL_JWT_SIGNING_KEY:-}
+      # Discovery + signing keys via the container network; the issuer in that document is
+      # still http://localhost:8081/realms/{{ project_slug }} (see KC_HOSTNAME above).
+      Authentication__Schemes__Bearer__Authority: ""
+      Authentication__Schemes__Bearer__MetadataAddress: http://keycloak:8080/realms/{{ project_slug }}/.well-known/openid-configuration
     ports:
       - "127.0.0.1:5080:8080"
     depends_on:
+      keycloak:
+        condition: service_healthy
       sqlserver:
         condition: service_healthy
 {%- if use_redis %}
@@ -64,6 +91,8 @@ services:
   web:
     profiles: [app]
     build: ./frontend
+    environment:
+      KEYCLOAK_URL: http://localhost:8081  # allowed in the CSP (connect-src)
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

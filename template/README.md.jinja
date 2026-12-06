@@ -24,10 +24,9 @@ dotnet tool restore
 cd src/{{ dotnet_namespace }}.Api
 # connection string lives in user-secrets, never in appsettings (use the password from .env)
 dotnet user-secrets set "ConnectionStrings:Default" "Server=localhost,1433;Database={{ project_slug | replace('-', '_') }};User Id=sa;Password=<MSSQL_SA_PASSWORD>;TrustServerCertificate=True"
-dotnet user-jwts create --audience {{ project_slug }}-api   # prints a dev token
 dotnet run                                                  # http://localhost:5080, migrates the DB in Development
-curl -H "Authorization: Bearer <token>" http://localhost:5080/api/v1/todo-items
 ```
+The API validates tokens from the local Keycloak (`docker compose up -d` starts it).
 OpenAPI document (Development only): http://localhost:5080/openapi/v1.json.
 The committed contract is `backend/openapi/v1.json` (kept current by `OpenApiContractTests`).
 {% if include_frontend %}
@@ -37,21 +36,23 @@ cd frontend
 npm ci
 npm start            # http://localhost:4200, proxies /api to the API on :5080
 ```
-Sign-in is meant to come from your identity provider (wire it in `src/app/core/auth/`).
-Until then, paste the token from `dotnet user-jwts create` on the sign-in page.
+Sign-in goes to the local Keycloak. It starts with no users: open http://localhost:8081
+(admin / `KEYCLOAK_ADMIN_PASSWORD` from `.env`), realm **{{ project_slug }}** → Users → Create user,
+then set a password under Credentials. Other environments: replace `auth-config.json` (served
+from the web root) with your realm's URL and client id. See `docs/adr/0003-keycloak-and-oidc-client.md`.
 
 | Command (in `frontend/`) | What |
 | --- | --- |
 | `npm run api:generate` | Regenerate the API client from `backend/openapi/v1.json` |
 | `npm test` | Vitest in watch mode |
-| `npm run e2e` | Playwright against the whole stack in Docker (builds images, random signing key per run) |
+| `npm run e2e` | Playwright against the whole stack in Docker; signs in through Keycloak as a fresh user per test |
 | `npm run format` | Prettier |
 {% endif %}
 ## Whole app in Docker
 ```sh
 docker compose --profile app up -d --build   # API on :5080{% if include_frontend %}, web on http://localhost:8080{% endif %}
 ```
-It accepts tokens signed with `LOCAL_JWT_SIGNING_KEY` from `.env` (issuer and audience `local-dev`).
+Sign in with a user from the local Keycloak (see above).
 
 ## Daily commands
 | Command | What |
@@ -63,4 +64,4 @@ It accepts tokens signed with `LOCAL_JWT_SIGNING_KEY` from `.env` (issuer and au
 ## Where things are
 - Agent rules: `CLAUDE.md` · skills: `.claude/skills/` · guard hooks: `.claude/hooks/`
 - Specs: `docs/specs/` · decisions: `docs/adr/` · review: `docs/review-checklist.md`
-- Coverage thresholds: `quality.json` (human-owned)
+- Coverage and mutation thresholds: `quality.json` (human-owned) · mutation report: Actions → mutation (weekly)

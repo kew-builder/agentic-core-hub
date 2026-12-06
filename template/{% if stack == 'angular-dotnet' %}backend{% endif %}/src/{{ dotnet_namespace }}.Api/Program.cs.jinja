@@ -25,9 +25,9 @@ builder.Services.AddOpenApi();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
 
-// JWT bearer validated against an external identity provider. Settings come from
-// configuration section Authentication:Schemes:Bearer (Authority, ValidAudiences, ...).
-// Locally: `dotnet user-jwts create` writes a dev signing key and prints a token.
+// JWT bearer validated against the identity provider (Keycloak). Settings come from
+// configuration section Authentication:Schemes:Bearer (Authority, ValidAudiences, ...):
+// appsettings.Development.json points at the Keycloak in docker-compose.yml.
 builder.Services.AddAuthentication().AddJwtBearer(o => o.MapInboundClaims = false);
 
 // Secure by default: every endpoint needs an authenticated user unless it opts out

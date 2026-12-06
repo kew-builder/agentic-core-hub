@@ -5,7 +5,7 @@ import {
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideFakeAuth } from '../../../testing/fake-auth';
 import { errorInterceptor } from '../../core/errors/error.interceptor';
 import { NotificationService } from '../../core/notifications/notification.service';
 import { TodoItemDto } from '../../core/api/generated/models/todo-item-dto';
@@ -38,7 +38,7 @@ describe('TodoItemsPage', () => {
     TestBed.configureTestingModule({
       imports: [TodoItemsPage],
       providers: [
-        provideRouter([]),
+        provideFakeAuth(),
         provideHttpClient(withInterceptors([errorInterceptor])),
         provideHttpClientTesting(),
       ],

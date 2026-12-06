@@ -22,12 +22,14 @@ Copy the shape of `src/app/features/todo-items/`. Test-first where it is behavio
      4xx that belong to this page (404/409). Do **not** handle 401/403/5xx/offline: the error
      interceptor already did and rethrew. Never swallow errors.
 4. **Route**: lazy `features/<feature>/<feature>.routes.ts`, registered in `app.routes.ts`
-   under the `authGuard` route unless the page is public.
+   under the route guarded by `autoLoginPartialRoutesGuard` unless the page is public.
 5. **Component tests** (Vitest, `*.spec.ts` next to the code): real component + real
    `HttpClient` + `errorInterceptor`, network faked with `provideHttpClientTesting`.
    Cover: loading, empty, load error + retry, success, 400 field error under the field,
    409/404 message. Assert what the user sees (DOM), not private state.
 6. **E2E** (`e2e/<feature>.spec.ts`) only for a main user flow: one happy path through the real
    stack, plus its most likely error. Use `test` from `e2e/fixtures.ts` (fresh signed-in user).
-7. No `any`, no `[innerHTML]` with user data, no `bypassSecurityTrust*`, no tokens in `localStorage`.
+7. No `any`, no `[innerHTML]` with user data, no `bypassSecurityTrust*`, no tokens in `localStorage`,
+   no inline `style="..."`/`<script>` or third-party CDN URLs (the CSP blocks them; e2e fails).
+   In unit tests fake the signed-in user with `provideFakeAuth()` from `src/testing/`.
 8. Run `node scripts/verify.mjs` (or `--scope=frontend` while iterating; `npm run e2e` needs Docker).

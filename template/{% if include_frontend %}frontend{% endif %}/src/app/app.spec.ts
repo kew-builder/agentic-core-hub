@@ -1,32 +1,37 @@
 import { TestBed } from '@angular/core/testing';
 import { Title } from '@angular/platform-browser';
-import { Router, provideRouter } from '@angular/router';
+import { provideRouter } from '@angular/router';
+import { FakeAuth, provideFakeAuth } from '../testing/fake-auth';
 import { App } from './app';
-import { AuthService } from './core/auth/auth.service';
 import { NotificationService } from './core/notifications/notification.service';
 
 describe('App', () => {
+  let auth: FakeAuth;
+
   beforeEach(() => {
-    sessionStorage.clear();
-    TestBed.configureTestingModule({ imports: [App], providers: [provideRouter([])] });
+    auth = new FakeAuth();
+    TestBed.configureTestingModule({
+      imports: [App],
+      providers: [provideRouter([]), provideFakeAuth(auth)],
+    });
     TestBed.inject(Title).setTitle('Acme');
   });
 
-  it('shows the app name and a sign-out button only when signed in', async () => {
+  it('shows the app name, the user and a sign-out button only when signed in', async () => {
+    auth.isSignedIn.set(false);
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('.brand')!.textContent).toBe('Acme');
     expect(el.querySelector('header button')).toBeNull();
 
-    TestBed.inject(AuthService).signIn('token-1');
+    auth.isSignedIn.set(true);
     await fixture.whenStable();
+    expect(el.querySelector('.user')!.textContent).toContain('alice');
     expect(el.querySelector('header button')!.textContent).toBe('Sign out');
   });
 
-  it('signs out and goes to login', async () => {
-    TestBed.inject(AuthService).signIn('token-1');
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+  it('signs out at the identity provider', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
 
@@ -34,8 +39,7 @@ describe('App', () => {
       .querySelector<HTMLButtonElement>('header button')!
       .click();
 
-    expect(TestBed.inject(AuthService).isSignedIn()).toBe(false);
-    expect(navigate).toHaveBeenCalledWith(['/login']);
+    expect(auth.signOut).toHaveBeenCalledOnce();
   });
 
   it('shows toasts with their trace reference and lets the user dismiss them', async () => {

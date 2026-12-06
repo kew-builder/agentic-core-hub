@@ -1,4 +1,3 @@
-import { test as anonymous } from '@playwright/test';
 import { expect, test } from './fixtures';
 
 test('add an item and complete it', async ({ page }) => {
@@ -68,9 +67,31 @@ test('when the API fails with 500 the user gets a reference to report', async ({
   await expect(page.getByRole('button', { name: 'Add' })).toBeEnabled();
 });
 
-anonymous('signed-out users are sent to sign in', async ({ page }) => {
+test('signed-out users are sent to the identity provider to sign in', async ({
+  anonymousPage: page,
+}) => {
   await page.goto('/');
 
-  await expect(page).toHaveURL(/\/login\?returnUrl=/);
-  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(page).toHaveURL(/\/protocol\/openid-connect\/auth/);
+  await expect(page.locator('#kc-login')).toBeVisible();
+});
+
+test('the app is served with a strict Content-Security-Policy', async ({ anonymousPage: page }) => {
+  const response = await page.request.get('/');
+  const csp = response.headers()['content-security-policy'];
+
+  expect(csp).toContain("script-src 'self' 'nonce-");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).not.toContain('unsafe-inline');
+  expect(await response.text()).not.toContain('CSP_NONCE');
+});
+
+test('signing out ends the session at the identity provider', async ({ page }) => {
+  await page.getByRole('button', { name: 'Sign out' }).click();
+
+  // Keycloak ends the session, returns to the app, and the app asks for a new login.
+  await expect(page).toHaveURL(/\/protocol\/openid-connect\/auth/);
+  await expect(page.locator('#kc-login')).toBeVisible();
+  await page.goto('/');
+  await expect(page.locator('#kc-login')).toBeVisible();
 });
