@@ -22,6 +22,8 @@ const rules = [
   [/^\.claude\/(settings\.json|hooks\/)/, 'Agent guardrails are human-owned.'],
   [/^quality\.json$/, 'Coverage thresholds are human-owned. Add tests instead of lowering them.'],
   [/^backend\/tests\/[^/]*ArchitectureTests\//, 'Architecture rules are human-owned. Fix the design, not the rule.'],
+  [/^backend\/openapi\/v1\.json$/, 'API contract snapshot. Change the endpoints; the OpenAPI contract test rewrites this file.'],
+  [/^frontend\/src\/app\/core\/api\/generated\//, 'Generated API client. Run `npm run api:generate` in frontend/ instead of editing.'],
 ];
 
 for (const [pattern, reason] of rules) {

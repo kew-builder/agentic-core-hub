@@ -19,22 +19,26 @@ internal static class TodoItemEndpoints
         group.MapGet("/{id:guid}", GetAsync)
             .WithName("GetTodoItem")
             .WithSummary("Get one of the caller's todo items.")
+            .Produces<TodoItemDto>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         group.MapPost("/", CreateAsync)
             .WithName("CreateTodoItem")
             .WithSummary("Create a todo item owned by the caller.")
+            .Produces<TodoItemDto>(StatusCodes.Status201Created)
             .Validate<CreateTodoItemCommand>();
 
         group.MapPost("/{id:guid}/complete", CompleteAsync)
             .WithName("CompleteTodoItem")
             .WithSummary("Mark a todo item as done.")
+            .Produces<TodoItemDto>()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapDelete("/{id:guid}", DeleteAsync)
             .WithName("DeleteTodoItem")
             .WithSummary("Delete a todo item.")
+            .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         return api;
