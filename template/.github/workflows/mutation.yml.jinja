@@ -1,0 +1,38 @@
+# Weekly mutation testing (Stryker.NET): changes the code on purpose and checks the tests
+# notice. Coverage says code ran; this says the tests would catch a bug. Human-owned.
+# Fails when the score of a project is below quality.json mutation.backend.
+name: mutation
+
+on:
+  schedule:
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stryker:
+    runs-on: ubuntu-latest  # Docker: Application is tested through integration tests (Testcontainers)
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [{{ dotnet_namespace }}.Domain.csproj, {{ dotnet_namespace }}.Application.csproj]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: backend/global.json
+      - name: Mutation test
+        working-directory: backend
+        run: |
+          dotnet tool restore
+          dotnet stryker --project {% raw %}${{ matrix.project }}{% endraw %} --break-at "$(node -p "require('../quality.json').mutation.backend")"
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report-{% raw %}${{ matrix.project }}{% endraw %}
+          path: backend/StrykerOutput/**/reports/
+          if-no-files-found: ignore

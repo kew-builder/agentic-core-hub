@@ -1,0 +1,9 @@
+{
+  "stryker-config": {
+    "solution": "{{ dotnet_namespace }}.slnx",
+    "project": "{{ dotnet_namespace }}.Domain.csproj",
+    "test-runner": "mtp",
+    "reporters": ["progress", "html", "json"],
+    "thresholds": { "high": 80, "low": 60, "break": 0 }
+  }
+}
