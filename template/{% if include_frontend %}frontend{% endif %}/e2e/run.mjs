@@ -1,28 +1,32 @@
 #!/usr/bin/env node
-// `npm run e2e`: start the whole stack with docker compose (SQL Server, API, web),
+// `npm run e2e`: start the whole stack with docker compose (SQL Server, Keycloak, API, web),
 // run Playwright against it, then stop the app containers.
-// A fresh random JWT signing key per run: nothing secret is stored anywhere.
+// Tests create their own Keycloak users with random passwords (admin password from .env).
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const root = path.resolve(frontend, '..');
 const baseUrl = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
-const env = {
-  ...process.env,
-  E2E_BASE_URL: baseUrl,
-  LOCAL_JWT_SIGNING_KEY: process.env.LOCAL_JWT_SIGNING_KEY ?? randomBytes(32).toString('base64'),
-};
-// docker compose needs MSSQL_SA_PASSWORD. On a fresh clone or in CI there is no .env yet:
+// docker compose reads passwords from .env. On a fresh clone or in CI there is none yet:
 // create it from .env.example (same as the README's first-run step). Not random on purpose:
 // the SQL Server volume keeps the password it was first started with.
-if (!env.MSSQL_SA_PASSWORD && !existsSync(path.join(root, '.env'))) {
-  copyFileSync(path.join(root, '.env.example'), path.join(root, '.env'));
+const dotenv = path.join(root, '.env');
+if (!existsSync(dotenv)) {
+  copyFileSync(path.join(root, '.env.example'), dotenv);
   console.log('e2e: created .env from .env.example');
 }
+// Playwright needs the Keycloak admin password too (to create test users).
+const fromDotenv = Object.fromEntries(
+  readFileSync(dotenv, 'utf8')
+    .split(/\r?\n/)
+    .map((line) => line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/))
+    .filter((m) => m !== null)
+    .map((m) => [m[1], m[2]]),
+);
+const env = { ...fromDotenv, ...process.env, E2E_BASE_URL: baseUrl };
 
 const run = (cmd, args, cwd) =>
   spawnSync(cmd, args, { cwd, env, stdio: 'inherit', shell: process.platform === 'win32' })
