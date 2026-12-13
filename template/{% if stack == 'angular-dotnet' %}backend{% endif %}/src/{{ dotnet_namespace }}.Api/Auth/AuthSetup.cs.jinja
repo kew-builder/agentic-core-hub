@@ -1,0 +1,85 @@
+using System.Text;
+using System.Threading.RateLimiting;
+using {{ dotnet_namespace }}.Api.Common;
+using {{ dotnet_namespace }}.Services.Abstractions;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+
+namespace {{ dotnet_namespace }}.Api.Auth;
+
+/// <summary>The API signs its own JWTs (see docs/adr/0005) and validates them on every request.</summary>
+public static class AuthSetup
+{
+    public const string RoleClaim = "role";
+
+    /// <summary>
+    /// Rate-limit policy for password sign-in (per client IP). Only login: refresh needs a
+    /// 256-bit random token, nothing to guess, and runs on every page load.
+    /// </summary>
+    public const string RateLimitPolicy = "auth";
+
+    public static IServiceCollection AddJwtAuth(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<JwtOptions>()
+            .Bind(configuration.GetSection(JwtOptions.Section))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddSingleton<ITokenIssuer, JwtTokenIssuer>();
+        services.AddSingleton<IPasswordHasher, AspNetPasswordHasher>();
+
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<IOptions<JwtOptions>>((o, jwt) =>
+            {
+                o.MapInboundClaims = false; // keep "sub"/"role" as they are in the token
+                o.TokenValidationParameters = new TokenValidationParameters
+                {
+                    ValidIssuer = jwt.Value.Issuer,
+                    ValidAudience = jwt.Value.Audience,
+                    IssuerSigningKey = SigningKey(jwt.Value),
+                    ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+                    NameClaimType = JwtRegisteredClaimNames.UniqueName,
+                    RoleClaimType = RoleClaim,
+                    ClockSkew = TimeSpan.FromSeconds(30),
+                };
+            });
+
+        // Secure by default: every endpoint needs an authenticated user unless it opts out
+        // with [AllowAnonymous].
+        services.AddAuthorizationBuilder()
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+
+        // Slows password guessing from one address. Per-account lockout (AuthService) covers
+        // guessing from many addresses. Behind a reverse proxy the client IP comes from
+        // X-Forwarded-For: set ASPNETCORE_FORWARDEDHEADERS_ENABLED=true there (docker-compose.yml does).
+        var permitPerMinute = configuration.GetValue("Auth:RateLimitPerMinute", 10);
+        services.AddRateLimiter(o =>
+        {
+            o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            o.AddPolicy(RateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
+                http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = permitPerMinute,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                }));
+            o.OnRejected = (ctx, ct) => new ValueTask(ctx.HttpContext.Response.WriteAsJsonAsync(
+                new ApiResponse
+                {
+                    Success = false,
+                    Message = "Too many requests. Try again in a minute.",
+                    TraceId = BaseApiController.TraceIdOf(ctx.HttpContext),
+                },
+                ct));
+        });
+
+        return services;
+    }
+
+    internal static SymmetricSecurityKey SigningKey(JwtOptions jwt) => new(Encoding.UTF8.GetBytes(jwt.SigningKey));
+}

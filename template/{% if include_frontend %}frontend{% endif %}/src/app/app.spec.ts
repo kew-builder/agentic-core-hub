@@ -31,7 +31,7 @@ describe('App', () => {
     expect(el.querySelector('header button')!.textContent).toBe('Sign out');
   });
 
-  it('signs out at the identity provider', async () => {
+  it('signs out', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
 

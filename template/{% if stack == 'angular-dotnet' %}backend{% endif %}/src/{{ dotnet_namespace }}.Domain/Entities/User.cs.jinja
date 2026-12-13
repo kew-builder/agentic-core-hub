@@ -1,0 +1,27 @@
+﻿using System;
+using System.Collections.Generic;
+
+namespace {{ dotnet_namespace }}.Domain.Entities;
+
+public partial class User
+{
+    public Guid Id { get; set; }
+
+    public string UserName { get; set; } = null!;
+
+    public string PasswordHash { get; set; } = null!;
+
+    public string Role { get; set; } = null!;
+
+    public int FailedLoginCount { get; set; }
+
+    public DateTime? LockoutEndsAt { get; set; }
+
+    public DateTime CreatedAt { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+
+    public byte[] RowVersion { get; set; } = null!;
+
+    public virtual ICollection<RefreshToken> RefreshTokens { get; set; } = new List<RefreshToken>();
+}

@@ -10,8 +10,8 @@ Stack: **Angular + ASP.NET Core (.NET 10 LTS), EF Core, SQL Server, Redis, xUnit
 
 | Branch | Backend style | Use it with |
 | --- | --- | --- |
-| `main` | Clean Architecture: minimal API endpoints, one handler per use case, ProblemDetails, EF Core code-first migrations | `copier copy --trust gh:kew-builder/agentic-core-hub my-app` |
-| `company-style` | Controller → Service → Repository, every response `{ success, message, data }` (with real HTTP status), DB-first (SQL scripts + DbUp + `dotnet ef dbcontext scaffold`) | `copier copy --trust --vcs-ref company-style gh:kew-builder/agentic-core-hub my-app` |
+| `main` | Clean Architecture: minimal API endpoints, one handler per use case, ProblemDetails, EF Core code-first migrations, sign-in through Keycloak (OIDC) | `copier copy --trust gh:kew-builder/agentic-core-hub my-app` |
+| `company-style` | Controller → Service → Repository, every response `{ success, message, data }` (with real HTTP status), DB-first (SQL scripts + DbUp + `dotnet ef dbcontext scaffold`), the API issues its own JWT (login page, HttpOnly refresh cookie) | `copier copy --trust --vcs-ref company-style gh:kew-builder/agentic-core-hub my-app` |
 
 Both keep the same guardrails (verify gate, hooks, coverage, architecture tests, contract test,
 generated client). `copier update --trust --vcs-ref company-style` keeps a project on its branch.

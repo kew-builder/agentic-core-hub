@@ -1,5 +1,4 @@
 # Production build served by nginx, which also proxies /api to the API container.
-# Runtime settings: KEYCLOAK_URL (CSP connect-src); mount your own /usr/share/nginx/html/auth-config.json.
 FROM node:22-alpine AS build
 WORKDIR /src
 COPY package.json package-lock.json ./

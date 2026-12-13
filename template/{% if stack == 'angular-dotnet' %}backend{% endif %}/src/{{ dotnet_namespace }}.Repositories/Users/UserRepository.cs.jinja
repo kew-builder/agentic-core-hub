@@ -1,0 +1,24 @@
+using {{ dotnet_namespace }}.Domain.Entities;
+using {{ dotnet_namespace }}.Repositories.Generated;
+using Microsoft.EntityFrameworkCore;
+
+namespace {{ dotnet_namespace }}.Repositories.Users;
+
+internal sealed class UserRepository(AppDbContext db) : IUserRepository
+{
+    public Task<User?> FindByUserNameAsync(string userName, CancellationToken ct) =>
+        db.Users.SingleOrDefaultAsync(u => u.UserName == userName, ct);
+
+    public Task<bool> ExistsAsync(string userName, CancellationToken ct) =>
+        db.Users.AnyAsync(u => u.UserName == userName, ct);
+
+    public void Add(User user) => db.Users.Add(user);
+
+    public Task<RefreshToken?> FindRefreshTokenAsync(string tokenHash, CancellationToken ct) =>
+        db.RefreshTokens.Include(t => t.User).SingleOrDefaultAsync(t => t.TokenHash == tokenHash, ct);
+
+    public async Task<IReadOnlyList<RefreshToken>> ListActiveRefreshTokensAsync(Guid userId, CancellationToken ct) =>
+        await db.RefreshTokens.Where(t => t.UserId == userId && t.RevokedAt == null).ToListAsync(ct);
+
+    public void AddRefreshToken(RefreshToken token) => db.RefreshTokens.Add(token);
+}

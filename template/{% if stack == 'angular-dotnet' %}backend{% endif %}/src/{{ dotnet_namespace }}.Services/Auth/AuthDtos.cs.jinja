@@ -1,0 +1,45 @@
+using FluentValidation;
+using {{ dotnet_namespace }}.Domain.Entities;
+
+namespace {{ dotnet_namespace }}.Services.Auth;
+
+public sealed record LoginRequest(string UserName, string Password);
+
+public sealed class LoginRequestValidator : AbstractValidator<LoginRequest>
+{
+    public LoginRequestValidator()
+    {
+        // Only shape checks here: the real check is the password hash. Never tell the caller
+        // which of the two was wrong.
+        RuleFor(x => x.UserName).NotEmpty().MaximumLength(CreateUserRequestValidator.UserNameMaxLength);
+        RuleFor(x => x.Password).NotEmpty().MaximumLength(CreateUserRequestValidator.PasswordMaxLength);
+    }
+}
+
+public sealed record CreateUserRequest(string UserName, string Password, string Role);
+
+public sealed class CreateUserRequestValidator : AbstractValidator<CreateUserRequest>
+{
+    public const int UserNameMaxLength = 100; // = dbo.Users.UserName nvarchar(100)
+    public const int PasswordMinLength = 12;  // length beats complexity rules (NIST SP 800-63B)
+    public const int PasswordMaxLength = 128; // hashing cost is per character: cap it
+
+    public CreateUserRequestValidator()
+    {
+        RuleFor(x => x.UserName).NotEmpty().MinimumLength(3).MaximumLength(UserNameMaxLength);
+        RuleFor(x => x.Password).NotEmpty().MinimumLength(PasswordMinLength).MaximumLength(PasswordMaxLength);
+        RuleFor(x => x.Role).Must(r => Roles.All.Contains(r)).WithMessage($"Role must be one of: {string.Join(", ", Roles.All)}.");
+    }
+}
+
+/// <summary>The signed-in user as the frontend sees it. Never return the entity (it holds the password hash).</summary>
+public sealed record AuthUserDto(Guid Id, string UserName, string Role)
+{
+    internal static AuthUserDto From(User user) => new(user.Id, user.UserName, user.Role);
+}
+
+/// <summary>Response body of login and refresh. The refresh token is NOT here: it travels in an HttpOnly cookie.</summary>
+public sealed record AuthTokenDto(string AccessToken, DateTime ExpiresAt, AuthUserDto User);
+
+/// <summary>What the controller needs after login/refresh: the body, plus the refresh token for the cookie.</summary>
+public sealed record AuthSession(AuthTokenDto Token, string RefreshToken, DateTime RefreshTokenExpiresAt);

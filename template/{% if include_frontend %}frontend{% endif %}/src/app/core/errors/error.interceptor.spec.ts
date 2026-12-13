@@ -73,6 +73,16 @@ describe('errorInterceptor', () => {
     expect(notifications.toasts()).toEqual([]);
   });
 
+  it('leaves a 401 from the auth endpoints (wrong password) to the login page', async () => {
+    const call = firstValueFrom(http.post('/api/v1/auth/login', {}));
+    backend
+      .expectOne('/api/v1/auth/login')
+      .flush(null, { status: 401, statusText: 'Unauthorized' });
+
+    await expect(call).rejects.toBeInstanceOf(ApiError);
+    expect(auth.signIn).not.toHaveBeenCalled();
+  });
+
   it('on 403 tells the user they lack permission', async () => {
     await failWith(403);
 

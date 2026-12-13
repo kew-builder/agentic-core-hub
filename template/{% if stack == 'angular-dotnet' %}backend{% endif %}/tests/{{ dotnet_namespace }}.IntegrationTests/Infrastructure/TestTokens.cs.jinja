@@ -1,26 +1,28 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
 namespace {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
 
 /// <summary>
-/// Issues real signed JWTs that the Api validates through its normal JwtBearer
-/// configuration (the same mechanism `dotnet user-jwts` uses). Auth is tested, not bypassed.
+/// Issues real signed JWTs with the same issuer/audience/key the Api is configured with,
+/// so they go through the normal JwtBearer validation. Auth is tested, not bypassed.
+/// (AuthApiTests cover the real login endpoint; this is a shortcut for every other test.)
 /// </summary>
 internal static class TestTokens
 {
     private const string Issuer = "integration-tests";
-    private const string Audience = "{{ project_slug }}-api";
-    private static readonly byte[] Key = RandomNumberGenerator.GetBytes(32);
+    private const string Audience = "{{ project_slug }}-tests";
+    private static readonly string SigningKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
+    private static readonly byte[] Key = Encoding.UTF8.GetBytes(SigningKey);
 
     public static IReadOnlyDictionary<string, string> JwtSettings { get; } = new Dictionary<string, string>
     {
-        ["Authentication:Schemes:Bearer:ValidIssuer"] = Issuer,
-        ["Authentication:Schemes:Bearer:ValidAudiences:0"] = Audience,
-        ["Authentication:Schemes:Bearer:SigningKeys:0:Issuer"] = Issuer,
-        ["Authentication:Schemes:Bearer:SigningKeys:0:Value"] = Convert.ToBase64String(Key),
+        ["Jwt:Issuer"] = Issuer,
+        ["Jwt:Audience"] = Audience,
+        ["Jwt:SigningKey"] = SigningKey,
     };
 
     public static string Create(string subject, DateTime? expires = null, byte[]? signingKey = null) =>

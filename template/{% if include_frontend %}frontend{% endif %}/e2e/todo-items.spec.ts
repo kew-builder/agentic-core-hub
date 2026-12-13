@@ -67,13 +67,39 @@ test('when the API fails with 500 the user gets a reference to report', async ({
   await expect(page.getByRole('button', { name: 'Add' })).toBeEnabled();
 });
 
-test('signed-out users are sent to the identity provider to sign in', async ({
+test('signed-out users are sent to the login page and back after signing in', async ({
   anonymousPage: page,
+  user,
 }) => {
-  await page.goto('/');
+  await page.goto('/?from=e2e');
+  await expect(page).toHaveURL(/\/login\?returnUrl=/);
 
-  await expect(page).toHaveURL(/\/protocol\/openid-connect\/auth/);
-  await expect(page.locator('#kc-login')).toBeVisible();
+  await page.getByLabel('User name').fill(user.userName);
+  await page.getByLabel('Password').fill(user.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+
+  await expect(page).toHaveURL(/\/\?from=e2e$/);
+  await expect(page.getByText('Nothing to do yet.')).toBeVisible();
+});
+
+test('a wrong password shows a message and stays on the login page', async ({
+  anonymousPage: page,
+  user,
+}) => {
+  await page.goto('/login');
+  await page.getByLabel('User name').fill(user.userName);
+  await page.getByLabel('Password').fill('not the password');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+
+  await expect(page.getByRole('alert')).toHaveText('User name or password is incorrect.');
+  await expect(page).toHaveURL(/\/login/);
+});
+
+test('a page reload keeps the user signed in (refresh cookie)', async ({ page }) => {
+  await page.reload();
+
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByText('Nothing to do yet.')).toBeVisible();
 });
 
 test('the app is served with a strict Content-Security-Policy', async ({ anonymousPage: page }) => {
@@ -86,12 +112,12 @@ test('the app is served with a strict Content-Security-Policy', async ({ anonymo
   expect(await response.text()).not.toContain('CSP_NONCE');
 });
 
-test('signing out ends the session at the identity provider', async ({ page }) => {
+test('signing out ends the session', async ({ page }) => {
   await page.getByRole('button', { name: 'Sign out' }).click();
 
-  // Keycloak ends the session, returns to the app, and the app asks for a new login.
-  await expect(page).toHaveURL(/\/protocol\/openid-connect\/auth/);
-  await expect(page.locator('#kc-login')).toBeVisible();
+  await expect(page).toHaveURL(/\/login/);
+  // The refresh cookie was revoked: a reload does not sign the user back in.
   await page.goto('/');
-  await expect(page.locator('#kc-login')).toBeVisible();
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
 });

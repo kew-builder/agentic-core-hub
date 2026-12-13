@@ -1,5 +1,6 @@
 using {{ dotnet_namespace }}.Repositories.Database;
 using {{ dotnet_namespace }}.Repositories.Generated;
+using {{ dotnet_namespace }}.Services.Auth;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
@@ -47,6 +48,15 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         return client;
     }
 
+    /// <summary>Adds a user through the real service (same as `--create-user`).</summary>
+    public async Task CreateUserAsync(string userName, string password, string role = Roles.User)
+    {
+        using var scope = Services.CreateScope();
+        var result = await scope.ServiceProvider.GetRequiredService<IAuthService>()
+            .CreateUserAsync(new CreateUserRequest(userName, password, role), CancellationToken.None);
+        result.IsSuccess.ShouldBeTrue(result.Error?.Description);
+    }
+
     public async Task<T> WithDbAsync<T>(Func<AppDbContext, Task<T>> query)
     {
         using var scope = Services.CreateScope();
@@ -60,6 +70,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {%- if use_redis %}
         builder.UseSetting("ConnectionStrings:Redis", _redis.GetConnectionString());
 {%- endif %}
+        // Every test client shares one IP; AuthApiTests checks the limit with WithWebHostBuilder.
+        builder.UseSetting("Auth:RateLimitPerMinute", "10000");
         foreach (var (key, value) in TestTokens.JwtSettings)
         {
             builder.UseSetting(key, value);

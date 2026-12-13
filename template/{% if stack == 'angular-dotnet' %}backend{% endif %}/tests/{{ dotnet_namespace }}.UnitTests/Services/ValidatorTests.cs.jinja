@@ -1,3 +1,4 @@
+using {{ dotnet_namespace }}.Services.Auth;
 using {{ dotnet_namespace }}.Services.Common;
 using {{ dotnet_namespace }}.Services.TodoItems;
 
@@ -36,5 +37,33 @@ public class ValidatorTests
         var request = new CreateTodoItemRequest(new string('x', CreateTodoItemRequestValidator.TitleMaxLength + 1));
 
         new CreateTodoItemRequestValidator().Validate(request).IsValid.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("alice", "correct horse battery", "User", true)]
+    [InlineData("al", "correct horse battery", "User", false)]          // name too short
+    [InlineData("alice", "short-pass1", "User", false)]                 // 11 chars
+    [InlineData("alice", "correct horse battery", "Root", false)]       // unknown role
+    [InlineData("alice", "correct horse battery", "Admin", true)]
+    public void CreateUser_rules(string userName, string password, string role, bool valid)
+    {
+        new CreateUserRequestValidator().Validate(new CreateUserRequest(userName, password, role)).IsValid.ShouldBe(valid);
+    }
+
+    [Fact]
+    public void CreateUser_caps_password_length()
+    {
+        var request = new CreateUserRequest("alice", new string('x', CreateUserRequestValidator.PasswordMaxLength + 1), Roles.User);
+
+        new CreateUserRequestValidator().Validate(request).IsValid.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("alice", "anything", true)]
+    [InlineData("", "anything", false)]
+    [InlineData("alice", "", false)]
+    public void Login_only_checks_shape(string userName, string password, bool valid)
+    {
+        new LoginRequestValidator().Validate(new LoginRequest(userName, password)).IsValid.ShouldBe(valid);
     }
 }

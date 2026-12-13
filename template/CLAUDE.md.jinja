@@ -99,7 +99,7 @@ backend/src/
 {%- if include_frontend %}
 - Angular (`frontend/src/app/core/errors/`):
   - `errorInterceptor` is the only shared handler, and it decides on the HTTP status:
-    401 → sign in again (Keycloak), 403 → "no permission" toast, 0/5xx → toast with `traceId`.
+    401 → login page (after `authInterceptor` tried one refresh), 403 → "no permission" toast, 0/5xx → toast with `traceId`.
     It converts every failure to `ApiError` (`message`, `code`, `fieldErrors`, `traceId` from the
     wrapper) and **always rethrows**. Never `catchError(() => EMPTY)` / `of(null)`: the page would
     stay "loading" forever.
@@ -135,11 +135,18 @@ backend/src/
 
 - Secrets: `dotnet user-secrets` locally, environment variables in deployed envs.
   `.env` is git-ignored; only `.env.example` with placeholders is committed.
-- AuthN: JWT bearer validating issuer, audience, lifetime and signing key. Tokens come
-  from the identity provider (Keycloak; local realm in `keycloak/realm.json`, ADR 0003).
-  Do not build login/password storage, do not add users or secrets to the realm file.
-  Roles/permissions come from token claims; add an authorization policy, never check
-  claims by hand inside services.
+- AuthN: the API issues its own JWTs (ADR 0005): `POST /api/v1/auth/login` checks the password
+  hash, returns a 15-minute access token, and sets a 7-day refresh token in an HttpOnly,
+  Secure, SameSite=Strict cookie (path `/api/v1/auth`). Refresh rotates the token; reusing an
+  old one revokes every session of that user. Lockout after 5 failed logins, login rate limit per IP.
+  - Passwords: only through `IPasswordHasher` (ASP.NET Core Identity's PBKDF2). Never hash,
+    compare or log passwords yourself. Refresh tokens are stored as SHA-256 only.
+  - `Jwt:SigningKey` is a secret (user-secrets / env `Jwt__SigningKey`, 32+ random chars).
+    Never commit it, never reuse one between environments.
+  - Do not change `Services/Auth/` or `Api/Auth/` rules (lifetimes, lockout, cookie flags)
+    without an ADR. Users are added with `--create-user`; there is no sign-up endpoint on purpose.
+  - Roles come from the `role` claim (`Roles.User`, `Roles.Admin`): use
+    `[Authorize(Roles = Roles.Admin)]` or a policy, never check claims by hand inside services.
 - AuthZ: a fallback policy requires an authenticated user on every endpoint.
   Public actions must say `[AllowAnonymous]` explicitly.
 - Check resource ownership on every read/write by id (prevent IDOR). Write a test for it.
@@ -183,13 +190,14 @@ backend/src/
 - API client is generated into `src/app/core/api/generated/` from `backend/openapi/v1.json`
   (`npm run api:generate`). Never edit it, never hand-write DTOs. `npm run lint` fails when it is stale.
   Features wrap it in a small `<feature>.service.ts` (see `features/todo-items/`).
-- Calls go to relative `/api/...` (proxied by `ng serve` and nginx); the OIDC interceptor
-  sends the token to `/api/` only (`secureRoutes`).
-- Auth: OIDC code flow + PKCE with `angular-auth-oidc-client` (`core/auth/`). Settings come from
-  `/auth-config.json` at runtime. Protect routes with `autoLoginPartialRoutesGuard`; read the user
-  from `AuthService`. Never store tokens in `localStorage`, never build a login/password form.
+- Calls go to relative `/api/...` (proxied by `ng serve` and nginx); `authInterceptor`
+  (`core/auth/`) adds the token to `/api/` only, and on 401 refreshes once and retries.
+- Auth: `AuthService` keeps the access token **in memory only** (never `localStorage` /
+  `sessionStorage`); the refresh token is an HttpOnly cookie the app cannot read. A reload calls
+  `restoreSession()` at startup. Protect routes with `authGuard`; read the user from `AuthService`.
+  After login, redirect only through `safeReturnUrl()` (no open redirects).
 - Unit tests fake auth with `provideFakeAuth()` (`src/testing/`); e2e signs in through the real
-  Keycloak page with a fresh user (`e2e/fixtures.ts`).
+  login page as a fresh user per test, created with `--create-user` (`e2e/fixtures.ts`).
 - Feature folders: `src/app/features/<feature>/` with lazy routes. Copy `features/todo-items/`.
 - Component tests use the real component, real `HttpClient` and real interceptors; only the
   network is faked (`provideHttpClientTesting`). Cover loading, empty, error and success states.

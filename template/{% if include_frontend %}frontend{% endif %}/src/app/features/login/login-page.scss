@@ -1,0 +1,14 @@
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 20rem;
+}
+.field-error,
+.form-error {
+  color: #b91c1c;
+  margin: 0;
+}
+button {
+  margin-top: 0.5rem;
+}

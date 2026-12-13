@@ -1,0 +1,89 @@
+import { Page, expect, test as base } from '@playwright/test';
+import { spawnSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import path from 'node:path';
+
+/**
+ * Tests sign in through the app's own login page, as a brand-new user per test, so tests
+ * never see each other's data. Users are created with the API's `--create-user` command
+ * inside the running api container; the random password only lives in this process.
+ */
+// The project root (docker-compose.yml). Playwright runs from frontend/ (npm run e2e).
+const root = path.resolve(process.cwd(), '..');
+
+export interface TestUser {
+  userName: string;
+  password: string;
+}
+
+export function createUser(): TestUser {
+  const user = {
+    userName: `e2e-${randomUUID().slice(0, 18)}`,
+    password: randomBytes(18).toString('base64url'),
+  };
+  const result = spawnSync(
+    'docker',
+    [
+      'compose',
+      '--profile',
+      'app',
+      'exec',
+      '-T',
+      '-e',
+      'CREATE_USER_PASSWORD',
+      'api',
+      'dotnet',
+      '{{ dotnet_namespace }}.Api.dll',
+      '--create-user',
+      user.userName,
+    ],
+    { cwd: root, env: { ...process.env, CREATE_USER_PASSWORD: user.password }, encoding: 'utf8' },
+  );
+  if (result.status !== 0)
+    throw new Error(
+      `Creating e2e user failed (${result.status}): ${result.stderr || result.error?.message}`,
+    );
+  return user;
+}
+
+export async function signIn(page: Page, user: TestUser): Promise<void> {
+  await page.goto('/login');
+  await page.getByLabel('User name').fill(user.userName);
+  await page.getByLabel('Password').fill(user.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+}
+
+/** Fails the test on any Content-Security-Policy violation the page reports. */
+function watchCsp(page: Page): string[] {
+  const violations: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error' && /Content Security Policy/i.test(message.text())) {
+      violations.push(message.text());
+    }
+  });
+  return violations;
+}
+
+export const test = base.extend<{ user: TestUser; anonymousPage: Page }>({
+  /** A fresh user (not signed in by itself). */
+  // eslint-disable-next-line no-empty-pattern
+  user: async ({}, use) => use(createUser()),
+  /** Signed in as `user`. */
+  page: async ({ page, user }, use) => {
+    const violations = watchCsp(page);
+    await signIn(page, user);
+    await use(page);
+    expect(violations, 'Content-Security-Policy violations').toEqual([]);
+  },
+  /** Not signed in. */
+  anonymousPage: async ({ context }, use) => {
+    // Its own page: the `page` fixture above would sign in.
+    const page = await context.newPage();
+    const violations = watchCsp(page);
+    await use(page);
+    expect(violations, 'Content-Security-Policy violations').toEqual([]);
+  },
+});
+
+export { expect } from '@playwright/test';

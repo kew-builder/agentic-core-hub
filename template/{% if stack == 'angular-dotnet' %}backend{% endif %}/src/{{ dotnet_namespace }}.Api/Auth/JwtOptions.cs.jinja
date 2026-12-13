@@ -1,0 +1,26 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace {{ dotnet_namespace }}.Api.Auth;
+
+/// <summary>
+/// Configuration section "Jwt". SigningKey is a secret: user-secrets locally, an environment
+/// variable / secret store when deployed (<c>Jwt__SigningKey</c>). The app refuses to start without it.
+/// </summary>
+public sealed class JwtOptions
+{
+    public const string Section = "Jwt";
+
+    [Required]
+    public string Issuer { get; init; } = string.Empty;
+
+    [Required]
+    public string Audience { get; init; } = string.Empty;
+
+    /// <summary>HMAC-SHA256 key: at least 32 random bytes. Generate: <c>openssl rand -base64 48</c>.</summary>
+    [Required]
+    [MinLength(32)]
+    public string SigningKey { get; init; } = string.Empty;
+
+    [Range(1, 60)]
+    public int AccessTokenMinutes { get; init; } = 15;
+}

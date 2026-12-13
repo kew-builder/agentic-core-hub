@@ -1,0 +1,10 @@
+namespace {{ dotnet_namespace }}.Services.Auth;
+
+/// <summary>Values of dbo.Users.Role, also the JWT "role" claim: use with [Authorize(Roles = Roles.Admin)].</summary>
+public static class Roles
+{
+    public const string User = "User";
+    public const string Admin = "Admin";
+
+    public static readonly IReadOnlyList<string> All = [User, Admin];
+}

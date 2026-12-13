@@ -1,0 +1,313 @@
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Domain.Entities;
+using {{ dotnet_namespace }}.Repositories;
+using {{ dotnet_namespace }}.Repositories.Users;
+using {{ dotnet_namespace }}.Services.Abstractions;
+using {{ dotnet_namespace }}.Services.Auth;
+
+namespace {{ dotnet_namespace }}.UnitTests.Services;
+
+/// <summary>Sign-in rules: lockout, refresh-token rotation and reuse detection. Real SQL is in AuthApiTests.</summary>
+public sealed class AuthServiceTests
+{
+    private const string Password = "correct horse battery";
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly FakeUsers _users = new();
+    private readonly FakeUnitOfWork _unitOfWork = new();
+    private readonly FakeHasher _hasher = new();
+    private readonly MovableClock _clock = new(new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+    private readonly AuthService _service;
+
+    public AuthServiceTests() =>
+        _service = new AuthService(_users, _unitOfWork, _hasher, new FakeTokens(), _clock);
+
+    [Fact]
+    public async Task Login_with_correct_password_returns_tokens_and_stores_only_the_refresh_token_hash()
+    {
+        var user = _users.Seed("alice", _hasher.Hash(Password));
+
+        var session = (await _service.LoginAsync(new LoginRequest(" alice ", Password), Ct)).Value;
+
+        session.Token.AccessToken.ShouldBe($"access-for-{user.Id}");
+        session.Token.User.ShouldBe(new AuthUserDto(user.Id, "alice", Roles.User));
+        session.RefreshToken.Length.ShouldBeGreaterThanOrEqualTo(43); // 32 random bytes, base64url
+        session.RefreshTokenExpiresAt.ShouldBe(_clock.Now + AuthService.RefreshTokenLifetime);
+
+        var stored = _users.Tokens.ShouldHaveSingleItem();
+        stored.TokenHash.ShouldBe(AuthService.HashToken(session.RefreshToken));
+        stored.TokenHash.ShouldNotBe(session.RefreshToken);
+        stored.UserId.ShouldBe(user.Id);
+        stored.ExpiresAt.ShouldBe(session.RefreshTokenExpiresAt);
+        _unitOfWork.Saves.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Each_login_gets_a_different_refresh_token()
+    {
+        _users.Seed("alice", _hasher.Hash(Password));
+
+        var first = (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).Value;
+        var second = (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).Value;
+
+        first.RefreshToken.ShouldNotBe(second.RefreshToken);
+    }
+
+    [Fact]
+    public async Task Unknown_user_gets_the_same_error_as_a_wrong_password_and_still_pays_the_hash_cost()
+    {
+        _users.Seed("alice", _hasher.Hash(Password));
+        var hashesBefore = _hasher.HashCalls;
+
+        var unknown = await _service.LoginAsync(new LoginRequest("bob", Password), Ct);
+        var wrong = await _service.LoginAsync(new LoginRequest("alice", "wrong password!"), Ct);
+
+        unknown.Error.ShouldBe(AuthErrors.InvalidCredentials);
+        wrong.Error.ShouldBe(AuthErrors.InvalidCredentials);
+        _hasher.HashCalls.ShouldBe(hashesBefore + 1);
+        _users.Tokens.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Failed_attempts_lock_the_account_for_the_lockout_duration()
+    {
+        var user = _users.Seed("alice", _hasher.Hash(Password));
+
+        for (var i = 1; i < AuthService.MaxFailedAttempts; i++)
+        {
+            await _service.LoginAsync(new LoginRequest("alice", "wrong password!"), Ct);
+            user.FailedLoginCount.ShouldBe(i);
+            user.LockoutEndsAt.ShouldBeNull();
+        }
+
+        await _service.LoginAsync(new LoginRequest("alice", "wrong password!"), Ct);
+        user.LockoutEndsAt.ShouldBe(_clock.Now + AuthService.LockoutDuration);
+        user.FailedLoginCount.ShouldBe(0);
+
+        // Even the right password is refused while locked.
+        (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).Error.ShouldBe(AuthErrors.LockedOut);
+
+        _clock.Now += AuthService.LockoutDuration;
+        (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).IsSuccess.ShouldBeTrue();
+        user.LockoutEndsAt.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Successful_login_resets_the_failure_count()
+    {
+        var user = _users.Seed("alice", _hasher.Hash(Password));
+        await _service.LoginAsync(new LoginRequest("alice", "wrong password!"), Ct);
+
+        await _service.LoginAsync(new LoginRequest("alice", Password), Ct);
+
+        user.FailedLoginCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Login_rehashes_a_password_stored_with_old_settings()
+    {
+        var user = _users.Seed("alice", "old:" + Password);
+
+        (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).IsSuccess.ShouldBeTrue();
+
+        user.PasswordHash.ShouldBe(_hasher.Hash(Password));
+    }
+
+    [Fact]
+    public async Task Refresh_rotates_the_token()
+    {
+        _users.Seed("alice", _hasher.Hash(Password));
+        var login = (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).Value;
+
+        var refreshed = (await _service.RefreshAsync(login.RefreshToken, Ct)).Value;
+
+        refreshed.RefreshToken.ShouldNotBe(login.RefreshToken);
+        _users.Tokens.Count.ShouldBe(2);
+        _users.Tokens[0].RevokedAt.ShouldBe(_clock.Now);
+        _users.Tokens[1].RevokedAt.ShouldBeNull();
+        (await _service.RefreshAsync(refreshed.RefreshToken, Ct)).IsSuccess.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Reusing_a_rotated_token_revokes_every_session_of_the_user()
+    {
+        _users.Seed("alice", _hasher.Hash(Password));
+        var stolen = (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).Value.RefreshToken;
+        var otherDevice = (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).Value.RefreshToken;
+        var current = (await _service.RefreshAsync(stolen, Ct)).Value.RefreshToken;
+
+        (await _service.RefreshAsync(stolen, Ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+
+        _users.Tokens.ShouldAllBe(t => t.RevokedAt != null);
+        (await _service.RefreshAsync(current, Ct)).IsFailure.ShouldBeTrue();
+        (await _service.RefreshAsync(otherDevice, Ct)).IsFailure.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not-a-token")]
+    public async Task Refresh_with_missing_or_unknown_token_fails(string? token)
+    {
+        (await _service.RefreshAsync(token, Ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+        _unitOfWork.Saves.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Refresh_after_expiry_fails()
+    {
+        _users.Seed("alice", _hasher.Hash(Password));
+        var token = (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).Value.RefreshToken;
+
+        _clock.Now += AuthService.RefreshTokenLifetime;
+
+        (await _service.RefreshAsync(token, Ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+    }
+
+    [Fact]
+    public async Task Refresh_is_refused_while_the_account_is_locked()
+    {
+        var user = _users.Seed("alice", _hasher.Hash(Password));
+        var token = (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).Value.RefreshToken;
+        user.LockoutEndsAt = _clock.Now.AddMinutes(1);
+
+        (await _service.RefreshAsync(token, Ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+    }
+
+    [Fact]
+    public async Task Logout_revokes_the_token()
+    {
+        _users.Seed("alice", _hasher.Hash(Password));
+        var token = (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).Value.RefreshToken;
+
+        await _service.LogoutAsync(token, Ct);
+
+        _users.Tokens.ShouldHaveSingleItem().RevokedAt.ShouldBe(_clock.Now);
+        _unitOfWork.Saves.ShouldBe(2);
+        (await _service.RefreshAsync(token, Ct)).IsFailure.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not-a-token")]
+    public async Task Logout_with_missing_or_unknown_token_does_nothing(string? token)
+    {
+        await _service.LogoutAsync(token, Ct);
+
+        _unitOfWork.Saves.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Logout_twice_saves_once()
+    {
+        _users.Seed("alice", _hasher.Hash(Password));
+        var token = (await _service.LoginAsync(new LoginRequest("alice", Password), Ct)).Value.RefreshToken;
+
+        await _service.LogoutAsync(token, Ct);
+        await _service.LogoutAsync(token, Ct);
+
+        _unitOfWork.Saves.ShouldBe(2); // login + first logout
+    }
+
+    [Fact]
+    public async Task CreateUser_trims_name_and_stores_only_the_hash()
+    {
+        var created = (await _service.CreateUserAsync(new CreateUserRequest(" carol ", Password, Roles.Admin), Ct)).Value;
+
+        created.UserName.ShouldBe("carol");
+        created.Role.ShouldBe(Roles.Admin);
+        var row = _users.Users.ShouldHaveSingleItem();
+        row.Id.ShouldBe(created.Id);
+        row.PasswordHash.ShouldBe(_hasher.Hash(Password));
+        _unitOfWork.Saves.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task CreateUser_rejects_a_taken_name()
+    {
+        _users.Seed("carol", _hasher.Hash(Password));
+
+        var result = await _service.CreateUserAsync(new CreateUserRequest("carol", Password, Roles.User), Ct);
+
+        result.Error.ShouldBe(AuthErrors.UserNameTaken);
+        _unitOfWork.Saves.ShouldBe(0);
+    }
+
+    private sealed class FakeUsers : IUserRepository
+    {
+        public List<User> Users { get; } = [];
+
+        public List<RefreshToken> Tokens { get; } = [];
+
+        public User Seed(string userName, string passwordHash)
+        {
+            var user = new User { Id = Guid.NewGuid(), UserName = userName, PasswordHash = passwordHash, Role = Roles.User };
+            Users.Add(user);
+            return user;
+        }
+
+        public Task<User?> FindByUserNameAsync(string userName, CancellationToken ct) =>
+            Task.FromResult(Users.SingleOrDefault(u => u.UserName == userName));
+
+        public Task<bool> ExistsAsync(string userName, CancellationToken ct) =>
+            Task.FromResult(Users.Any(u => u.UserName == userName));
+
+        public void Add(User user) => Users.Add(user);
+
+        public Task<RefreshToken?> FindRefreshTokenAsync(string tokenHash, CancellationToken ct) =>
+            Task.FromResult(Tokens.SingleOrDefault(t => t.TokenHash == tokenHash));
+
+        public Task<IReadOnlyList<RefreshToken>> ListActiveRefreshTokensAsync(Guid userId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<RefreshToken>>([.. Tokens.Where(t => t.UserId == userId && t.RevokedAt == null)]);
+
+        public void AddRefreshToken(RefreshToken token)
+        {
+            token.User = Users.Single(u => u.Id == token.UserId);
+            Tokens.Add(token);
+        }
+    }
+
+    /// <summary>"hash:pw" is current, "old:pw" is a valid hash that needs upgrading.</summary>
+    private sealed class FakeHasher : IPasswordHasher
+    {
+        public int HashCalls { get; private set; }
+
+        public string Hash(string password)
+        {
+            HashCalls++;
+            return "hash:" + password;
+        }
+
+        public PasswordCheck Verify(string hash, string password) =>
+            hash == "hash:" + password ? PasswordCheck.Success
+            : hash == "old:" + password ? PasswordCheck.SuccessRehashNeeded
+            : PasswordCheck.Failed;
+    }
+
+    private sealed class FakeTokens : ITokenIssuer
+    {
+        public AccessToken Issue(User user) => new($"access-for-{user.Id}", DateTime.UnixEpoch);
+    }
+
+    private sealed class FakeUnitOfWork : IUnitOfWork
+    {
+        public int Saves { get; private set; }
+
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            Saves++;
+            return Task.FromResult(1);
+        }
+
+        public Task<Result> ExecuteInTransactionAsync(Func<CancellationToken, Task<Result>> work, CancellationToken cancellationToken = default) =>
+            work(cancellationToken);
+    }
+
+    private sealed class MovableClock(DateTime start) : TimeProvider
+    {
+        public DateTime Now { get; set; } = start;
+
+        public override DateTimeOffset GetUtcNow() => new(Now);
+    }
+}

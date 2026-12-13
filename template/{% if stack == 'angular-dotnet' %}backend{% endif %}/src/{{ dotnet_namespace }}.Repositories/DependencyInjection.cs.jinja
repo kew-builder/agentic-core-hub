@@ -1,5 +1,6 @@
 using {{ dotnet_namespace }}.Repositories.Generated;
 using {{ dotnet_namespace }}.Repositories.TodoItems;
+using {{ dotnet_namespace }}.Repositories.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,6 +27,7 @@ public static class DependencyInjection
 
         // Repositories: one per table/aggregate. Register each new one here.
         services.AddScoped<ITodoItemRepository, TodoItemRepository>();
+        services.AddScoped<IUserRepository, UserRepository>();
 
         // HybridCache = in-process L1{% if use_redis %} + Redis L2 (shared across instances){% endif %}.
         services.AddHybridCache(o => o.DefaultEntryOptions = new() { Expiration = TimeSpan.FromMinutes(5) });
