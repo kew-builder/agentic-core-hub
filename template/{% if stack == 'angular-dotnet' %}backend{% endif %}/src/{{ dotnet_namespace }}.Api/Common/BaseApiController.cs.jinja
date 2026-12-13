@@ -1,0 +1,55 @@
+using System.Diagnostics;
+using {{ dotnet_namespace }}.Domain.Common;
+using Microsoft.AspNetCore.Mvc;
+
+namespace {{ dotnet_namespace }}.Api.Common;
+
+/// <summary>
+/// Base for every controller. The one place that turns a service Result into HTTP:
+/// success → 200/201 + <c>{ success: true, data }</c>, Error → 400/403/404/409 + <c>{ success: false, message, code }</c>.
+/// Controllers never pick status codes for failures themselves.
+/// </summary>
+[ApiController]
+[Consumes("application/json")]
+[Produces("application/json")]
+[ProducesResponseType<ApiResponse>(StatusCodes.Status401Unauthorized)]
+[ProducesResponseType<ApiResponse>(StatusCodes.Status500InternalServerError)]
+public abstract class BaseApiController : ControllerBase
+{
+    /// <summary>200 with the value, or the error's status.</summary>
+    protected ActionResult<ApiResponse<T>> Respond<T>(Result<T> result, string message = "Success") =>
+        result.IsSuccess ? Ok(ApiResponse.Ok(result.Value, message)) : Fail(result.Error!);
+
+    /// <summary>200 with no data (e.g. delete), or the error's status.</summary>
+    protected ActionResult<ApiResponse> Respond(Result result, string message = "Success") =>
+        result.IsSuccess ? Ok(ApiResponse.Ok(message)) : Fail(result.Error!);
+
+    /// <summary>201 + Location header pointing at the new resource, or the error's status.</summary>
+    protected ActionResult<ApiResponse<T>> RespondCreated<T>(Result<T> result, Func<T, string> location, string message = "Created") =>
+        result.IsSuccess ? Created(location(result.Value), ApiResponse.Ok(result.Value, message)) : Fail(result.Error!);
+
+    private ObjectResult Fail(Error error)
+    {
+        var status = error.Type switch
+        {
+            // 400 like the framework's own model validation, so the app never has two validation statuses.
+            ErrorType.Validation => StatusCodes.Status400BadRequest,
+            ErrorType.NotFound => StatusCodes.Status404NotFound,
+            ErrorType.Conflict => StatusCodes.Status409Conflict,
+            ErrorType.Forbidden => StatusCodes.Status403Forbidden,
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error.Type, "Unmapped error type."),
+        };
+
+        return StatusCode(status, new ApiResponse
+        {
+            Success = false,
+            Message = error.Description,
+            Code = error.Code,
+            Errors = error.Fields,
+            TraceId = TraceIdOf(HttpContext),
+        });
+    }
+
+    /// <summary>Same value that is logged with the request, so a user report finds the log.</summary>
+    internal static string TraceIdOf(HttpContext httpContext) => Activity.Current?.Id ?? httpContext.TraceIdentifier;
+}

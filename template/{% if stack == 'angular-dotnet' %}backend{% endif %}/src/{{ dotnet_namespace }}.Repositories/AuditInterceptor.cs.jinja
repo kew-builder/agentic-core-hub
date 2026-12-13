@@ -1,0 +1,49 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+
+namespace {{ dotnet_namespace }}.Repositories;
+
+/// <summary>
+/// Fills CreatedAt/UpdatedAt on any table that has those columns, so services never set them.
+/// Works by column name because scaffolded entities share no base class.
+/// </summary>
+internal sealed class AuditInterceptor(TimeProvider clock) : SaveChangesInterceptor
+{
+    public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+        DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+    {
+        if (eventData.Context is not null)
+        {
+            Stamp(eventData.Context);
+        }
+
+        return base.SavingChangesAsync(eventData, result, cancellationToken);
+    }
+
+    public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
+    {
+        if (eventData.Context is not null)
+        {
+            Stamp(eventData.Context);
+        }
+
+        return base.SavingChanges(eventData, result);
+    }
+
+    private void Stamp(DbContext context)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        foreach (var entry in context.ChangeTracker.Entries())
+        {
+            if (entry.State == EntityState.Added && entry.Metadata.FindProperty("CreatedAt") is not null)
+            {
+                entry.Property("CreatedAt").CurrentValue = now;
+            }
+
+            if (entry.State is EntityState.Added or EntityState.Modified && entry.Metadata.FindProperty("UpdatedAt") is not null)
+            {
+                entry.Property("UpdatedAt").CurrentValue = now;
+            }
+        }
+    }
+}

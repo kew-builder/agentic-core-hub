@@ -1,0 +1,18 @@
+using FluentValidation;
+using {{ dotnet_namespace }}.Services.TodoItems;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace {{ dotnet_namespace }}.Services;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddServices(this IServiceCollection services)
+    {
+        services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly, includeInternalTypes: true);
+
+        // One service per feature. Register each new one here.
+        services.AddScoped<ITodoItemService, TodoItemService>();
+
+        return services;
+    }
+}

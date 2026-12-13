@@ -1,0 +1,23 @@
+using FluentValidation;
+using {{ dotnet_namespace }}.Domain.Entities;
+
+namespace {{ dotnet_namespace }}.Services.TodoItems;
+
+/// <summary>What the API returns. Never return an entity: it would leak columns like OwnerId and RowVersion.</summary>
+public sealed record TodoItemDto(Guid Id, string Title, bool IsDone, DateTime CreatedAt, DateTime? CompletedAt)
+{
+    internal static TodoItemDto From(TodoItem item) =>
+        new(item.Id, item.Title, item.IsDone, item.CreatedAt, item.CompletedAt);
+}
+
+public sealed record CreateTodoItemRequest(string Title);
+
+public sealed class CreateTodoItemRequestValidator : AbstractValidator<CreateTodoItemRequest>
+{
+    public const int TitleMaxLength = 200; // = dbo.TodoItems.Title nvarchar(200)
+
+    public CreateTodoItemRequestValidator()
+    {
+        RuleFor(x => x.Title).NotEmpty().MaximumLength(TitleMaxLength);
+    }
+}

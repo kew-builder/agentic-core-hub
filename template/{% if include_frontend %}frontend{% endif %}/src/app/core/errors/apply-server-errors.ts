@@ -7,7 +7,7 @@ import { ApiError } from './api-error';
  * Field names match case-insensitively ("Title" → title, "Address.Street" → address.street).
  *
  * Returns false when nothing could be applied (not a 400, or no matching field):
- * the caller then shows `error.title` as a form-level message.
+ * the caller then shows `error.message` as a form-level message.
  */
 export function applyServerErrors(form: FormGroup, error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status !== 400) return false;

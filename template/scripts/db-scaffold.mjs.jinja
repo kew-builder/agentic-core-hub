@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// DB-first: rebuild the EF Core model (entities + AppDbContext) from backend/database/migrations/*.sql.
+// Run it after adding or changing a migration script, then commit the generated files.
+//
+//   1. starts a throwaway SQL Server container (needs Docker; your dev database is not touched)
+//   2. runs every script on an empty database (`Api --migrate --create-database`, same as deploy)
+//   3. `dotnet ef dbcontext scaffold` → backend/src/{{ dotnet_namespace }}.Domain/Entities/*.cs
+//                                       backend/src/{{ dotnet_namespace }}.Repositories/Generated/AppDbContext.cs
+//   4. removes the container
+//
+// The generated files are never edited by hand (a hook blocks it): customise the context in
+// Repositories/AppDbContext.Partial.cs and add members to an entity in a `partial class` file.
+// ScaffoldUpToDateTests fails when a script changed and this was not run.
+import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { cpSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ns = '{{ dotnet_namespace }}';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const backend = path.join(root, 'backend');
+const api = path.join('src', `${ns}.Api`);
+const repositories = path.join('src', `${ns}.Repositories`);
+const entitiesDir = path.join(backend, 'src', `${ns}.Domain`, 'Entities');
+const contextDir = path.join(backend, repositories, 'Generated');
+const staging = path.join(backend, 'obj', 'scaffold');
+
+const container = `{{ project_slug }}-scaffold-${Date.now()}`;
+const password = `Sc4f!${randomBytes(12).toString('hex')}`;
+const port = 20000 + Math.floor(Math.random() * 20000);
+const connection = `Server=127.0.0.1,${port};Database=scaffold;User Id=sa;Password=${password};TrustServerCertificate=True`;
+
+function run(cmd, args, { cwd = backend, env, quiet = false } = {}) {
+  const r = spawnSync(cmd, args, {
+    cwd,
+    env: { ...process.env, ...env },
+    stdio: quiet ? 'pipe' : 'inherit',
+    shell: process.platform === 'win32',
+  });
+  return r.status === 0;
+}
+
+function must(ok, message) {
+  if (!ok) throw new Error(message);
+}
+
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+console.log('▶ starting a throwaway SQL Server');
+must(run('docker', ['run', '-d', '--rm', '--name', container,
+  '-e', 'ACCEPT_EULA=Y', '-e', `MSSQL_SA_PASSWORD=${password}`,
+  '-p', `127.0.0.1:${port}:1433`, 'mcr.microsoft.com/mssql/server:2022-latest'], { quiet: true }),
+  'docker run failed. Is Docker running?');
+
+try {
+  must(run('dotnet', ['build', api, '-v', 'q', '-nologo']), 'Build failed. Fix the build before scaffolding.');
+
+  console.log('▶ running database/migrations/*.sql');
+  let migrated = false;
+  for (let attempt = 1; attempt <= 30 && !migrated; attempt++) {
+    // SQL Server needs ~10-20 s to accept logins; retry until it does.
+    migrated = run('dotnet', ['run', '--no-build', '--project', api, '--', '--migrate', '--create-database'], {
+      env: { ConnectionStrings__Default: connection, ASPNETCORE_ENVIRONMENT: 'Production' },
+      quiet: attempt < 30,
+    });
+    if (!migrated) sleep(2000);
+  }
+  must(migrated, 'Migration scripts failed (output above).');
+
+  console.log('▶ scaffolding entities and AppDbContext');
+  must(run('dotnet', ['tool', 'restore']), 'dotnet tool restore failed.');
+  rmSync(staging, { recursive: true, force: true });
+  // Staged first: a failed scaffold leaves the committed files alone, and stale entity
+  // files of dropped tables disappear when the staged set replaces the old one.
+  must(run('dotnet', ['ef', 'dbcontext', 'scaffold', connection, 'Microsoft.EntityFrameworkCore.SqlServer',
+    '--project', repositories, '--startup-project', repositories,
+    '--context', 'AppDbContext',
+    '--context-dir', path.relative(path.join(backend, repositories), path.join(staging, 'Generated')),
+    '--context-namespace', `${ns}.Repositories.Generated`,
+    '--output-dir', path.relative(path.join(backend, repositories), path.join(staging, 'Entities')),
+    '--namespace', `${ns}.Domain.Entities`,
+    '--schema', 'dbo', '--no-onconfiguring', '--force', '--no-build']), 'dotnet ef dbcontext scaffold failed.');
+
+  for (const [from, to] of [[path.join(staging, 'Entities'), entitiesDir], [path.join(staging, 'Generated'), contextDir]]) {
+    rmSync(to, { recursive: true, force: true });
+    mkdirSync(to, { recursive: true });
+    cpSync(from, to, { recursive: true });
+  }
+  rmSync(staging, { recursive: true, force: true });
+  must(run('dotnet', ['format', '--include', entitiesDir, contextDir, '-v', 'q']), 'dotnet format failed.');
+
+  console.log(`\n✔ scaffolded ${readdirSync(entitiesDir).length} entities. Review the diff, build, commit.`);
+} finally {
+  run('docker', ['rm', '-f', container], { quiet: true });
+}

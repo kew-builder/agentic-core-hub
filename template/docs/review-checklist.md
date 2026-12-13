@@ -18,7 +18,8 @@ If CI is red, stop: send it back.
       deleting the key line of code. If the test still passes, it is too weak.
 
 ## 3. Design (3 min)
-- [ ] Logic sits in the right layer (rules in Domain/Application, not endpoints or EF config).
+- [ ] Logic sits in the right layer: rules in the Service, queries in the Repository, controller only calls the service and `Respond(...)`.
+- [ ] Schema change = a new numbered script in `backend/database/migrations/` + regenerated scaffold; no merged script was edited.
 - [ ] No new abstraction that has only one use and no ADR.
 - [ ] New packages are justified and their licence is acceptable.
 

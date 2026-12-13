@@ -1,0 +1,24 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+namespace {{ dotnet_namespace }}.Repositories.Generated;
+
+/// <summary>
+/// Hand-written half of the scaffolded <see cref="AppDbContext"/> (Generated/AppDbContext.cs).
+/// Put context customisation here: scaffolding overwrites the generated half.
+/// </summary>
+public partial class AppDbContext
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        // All DateTime values are UTC. SQL Server's datetime2 has no kind, so without this
+        // values read back as Unspecified and serialize without "Z" (clients then treat them as local time).
+        configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+        configurationBuilder.Properties<DateTime?>().HaveConversion<UtcDateTimeConverter>();
+    }
+
+    private sealed class UtcDateTimeConverter()
+        : ValueConverter<DateTime, DateTime>(
+            v => v.Kind == DateTimeKind.Utc ? v : v.ToUniversalTime(),
+            v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+}

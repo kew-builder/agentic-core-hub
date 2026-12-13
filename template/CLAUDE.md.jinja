@@ -5,7 +5,7 @@ human ({{ github_owner }}) writes specs, makes architecture calls, and reviews P
 These rules are hard requirements. CI enforces most of them; if CI and this file
 disagree, stop and ask.
 
-Stack: ASP.NET Core {{ dotnet_version }} Web API (Clean Architecture, EF Core,
+Stack: ASP.NET Core {{ dotnet_version }} Web API (Controller → Service → Repository, EF Core DB-first,
 SQL Server{% if use_redis %}, Redis{% endif %}, xUnit){% if include_frontend %} + Angular 22 (standalone, signals, zoneless, Vitest, Playwright){% endif %}.
 
 ## 1. Workflow (mandatory)
@@ -29,35 +29,47 @@ SQL Server{% if use_redis %}, Redis{% endif %}, xUnit){% if include_frontend %} 
 - Add a package without stating why in the PR body.
 - Change files outside the task's scope ("while I was here" refactors).
 
-## 3. Architecture (.NET)
+## 3. Architecture (.NET): Controller → Service → Repository
 
 ```
+backend/database/migrations/          numbered .sql scripts = the schema (DB-first, §6)
 backend/src/
-  {{ dotnet_namespace }}.Domain          entities, value objects, domain errors. References nothing.
-  {{ dotnet_namespace }}.Application     use cases (commands/queries + handlers), validators, interfaces. → Domain
-  {{ dotnet_namespace }}.Infrastructure  EF Core DbContext, migrations, external services. → Application
-  {{ dotnet_namespace }}.Api             minimal API endpoints, auth, DI wiring. → Application, Infrastructure
+  {{ dotnet_namespace }}.Api           Controllers (thin), ApiResponse wrapper, auth, DI wiring. → Services
+  {{ dotnet_namespace }}.Services      business logic: I<Feature>Service + <Feature>Service, DTOs,
+                                       request validators, <Feature>Errors. → Repositories, Domain
+  {{ dotnet_namespace }}.Repositories  I<Feature>Repository + <Feature>Repository, IUnitOfWork,
+                                       AppDbContext (Generated/, scaffolded), DbUp migrator. → Domain
+  {{ dotnet_namespace }}.Domain        Entities/ (scaffolded from the database) + Result/Error. References nothing.
 ```
 
 - Dependency direction is enforced by `ArchitectureTests`. Don't fight it; fix the design.
-- Use cases are plain `sealed` handler classes (`XxxHandler.HandleAsync`) registered in
-  `Application/DependencyInjection.cs`. No MediatR (commercial licence since v13).
-- Handlers use `IAppDbContext` (EF Core `DbSet`) directly; no repository-per-entity layer (ADR 0002).
-- Copy the shape of `TodoItems` (Domain → Application → Api → tests) for new features,
-  then delete the sample when the project has real features.
-- Business rules live in Domain/Application, never in endpoints or EF configurations.
-- Return results/domain errors from handlers; map to HTTP in Api. Don't throw for expected failures
-  (see §5 Error handling).
+- Controller: inherits `BaseApiController`, calls one service, returns `Respond(...)`. No business
+  rules, no repository or `DbContext` access (ArchitectureTests check it).
+- Service: `public sealed class XxxService : IXxxService`, registered in `Services/DependencyInjection.cs`.
+  All business rules live here (entities are scaffolded data holders). Never returns an entity:
+  map to a DTO. Never uses `DbContext`, EF Core or HTTP types.
+- Repository: `internal sealed class XxxRepository : IXxxRepository`, registered in
+  `Repositories/DependencyInjection.cs`. Queries and change tracking only, no business rules.
+  Every query by id also filters by owner/tenant. Changes are saved by `IUnitOfWork.SaveChangesAsync`.
+- Copy the shape of `TodoItems` (script → scaffold → repository → service → controller → tests)
+  for new features, then delete the sample when the project has real features.
+- Expected failures return `Error` values; map to HTTP only in `BaseApiController` (see §5).
 
 ## 4. REST API
 
 - Routes: `/api/v1/<plural-kebab-noun>` e.g. `/api/v1/order-items/{id}`.
-- Status codes: 200 read, 201 + `Location` create, 204 delete/no body, 400 validation or
-  malformed body, 401/403 auth, 404 missing, 409 conflict, 500 unexpected (never on purpose).
-- Every error body is `ProblemDetails` (RFC 9457). Validation errors use `ValidationProblemDetails`.
-- Lists are paginated: `?page=1&pageSize=20`, `pageSize` max 100; response has `items`, `page`, `pageSize`, `totalCount`.
-- Every endpoint has OpenAPI summary, response types (`.Produces<T>()` for success when the
-  handler returns `IResult`), and an explicit auth policy.
+- Every body, success or error, is the wrapper `ApiResponse` (`Api/Common/ApiResponse.cs`):
+  success `{ "success": true, "message": "...", "data": ... }`,
+  error `{ "success": false, "message": "...", "code": "Order.NotFound", "errors": { "Field": ["..."] }, "traceId": "..." }`.
+- The HTTP status is still the real one: 200 read/update/delete, 201 + `Location` create,
+  400 validation or malformed body, 401/403 auth, 404 missing, 409 conflict, 500 unexpected
+  (never on purpose). Never answer an error with 200 + `success: false`: the frontend
+  interceptor, logs and monitoring all decide on the status.
+- Lists are paginated: `?page=1&pageSize=20`, `pageSize` max 100; `data` has `items`, `page`, `pageSize`, `totalCount`.
+- Every action has an XML `<summary>`, a route `Name` (becomes the client function name),
+  `[ProducesResponseType<ApiResponse<T>>]` for its success status and `[ProducesResponseType<ApiResponse>]`
+  for each error status it can return. Auth: `[Authorize]` (a fallback policy also requires it);
+  public actions say `[AllowAnonymous]` explicitly.
 - `backend/openapi/v1.json` is the API contract. When endpoints change, the integration test
   `OpenApiContractTests` fails once and rewrites it: review that diff and commit it{% if include_frontend %},
   then run `npm run api:generate` in `frontend/`{% endif %}. Never edit the file by hand.
@@ -67,43 +79,57 @@ backend/src/
 
 - Expected failures (invalid input, not found, conflict, forbidden) are `Error` values returned
   through `Result`/`Result<T>` (`Domain/Common/Result.cs`). Put a feature's errors in
-  `<Feature>Errors.cs`. No custom exception types for them (ArchitectureTests check this).
-- HTTP mapping happens in one place only: `Error.ToProblem()` (`Api/Infrastructure/ResultExtensions.cs`).
-  Validation → 400 `ValidationProblemDetails`, NotFound → 404, Conflict → 409, Forbidden → 403.
+  `Services/<Feature>/<Feature>Errors.cs`. No custom exception types for them (ArchitectureTests check this).
+- HTTP mapping happens in one place only: `BaseApiController.Respond(...)` / `RespondCreated(...)`.
+  Validation → 400 with `errors`, NotFound → 404, Conflict → 409, Forbidden → 403. Controllers
+  never pick an error status themselves.
+- Request validation: a FluentValidation `AbstractValidator<TRequest>` next to the request type.
+  `ValidationFilter` runs it before the action; malformed JSON gets the same 400 shape.
 - Exceptions are for bugs and infrastructure failures. Let them propagate: `GlobalExceptionHandler`
-  turns them into a 500 ProblemDetails (no stack trace, no message) and logs them with the
+  turns them into a 500 wrapper (no stack trace, no exception message) and logs them with the
   `traceId` the client sees. `DbUpdateConcurrencyException` → 409 + warning log.
 - Never swallow exceptions. `catch (Exception)` / empty catch blocks fail the build (CA1031, RCS1075).
   Catch only a specific exception you can actually handle, and log or rethrow.
-- Transactions: `db.ExecuteInTransactionAsync(...)`, never `Database.BeginTransaction` directly
+- Transactions: `unitOfWork.ExecuteInTransactionAsync(...)`, never `Database.BeginTransaction` directly
   (SQL Server retry-on-failure needs the execution strategy). The work may run twice: keep it idempotent.
 - Outgoing HTTP: register clients with `AddExternalHttpClient<…>()` only. It adds timeout, retry and
   circuit breaker, and never retries POST/PUT/PATCH/DELETE.
-- Every endpoint has integration tests for its error cases, asserted with `ProblemAssert`
-  (status, `application/problem+json`, `traceId`, `code`).
+- Every endpoint has integration tests for its error cases, asserted with `ApiResponseAssert`
+  (status, `success: false`, `message`, `traceId`, `code`).
 {%- if include_frontend %}
 - Angular (`frontend/src/app/core/errors/`):
-  - `errorInterceptor` is the only shared handler: 401 → sign in again (Keycloak), 403 → "no permission"
-    toast, 0/5xx → toast with `traceId`. It converts every failure to `ApiError` and **always
-    rethrows**. Never `catchError(() => EMPTY)` / `of(null)`: the page would stay "loading" forever.
+  - `errorInterceptor` is the only shared handler, and it decides on the HTTP status:
+    401 → sign in again (Keycloak), 403 → "no permission" toast, 0/5xx → toast with `traceId`.
+    It converts every failure to `ApiError` (`message`, `code`, `fieldErrors`, `traceId` from the
+    wrapper) and **always rethrows**. Never `catchError(() => EMPTY)` / `of(null)`: the page would
+    stay "loading" forever.
+  - Feature services unwrap success bodies with `dataOf()` (`core/api/api-response.ts`):
+    components get `data`, never the wrapper.
   - Components handle only their own errors: 400 field errors with `applyServerErrors(form, error)`
-    (shows them under the right field), 404/409 with a message + reload. Always leave loading/saving
-    state in `finally`.
+    (shows them under the right field), 404/409 with `error.message` + reload. Always leave
+    loading/saving state in `finally`.
   - Uncaught errors reach `GlobalErrorHandler`. Keep `provideBrowserGlobalErrorListeners()` in
     `app.config.ts`, or errors in promises and event listeners are lost.
 {%- endif %}
 
-## 6. Database (SQL Server + EF Core)
+## 6. Database (SQL Server, DB-first + EF Core)
 
-- Schema changes only via EF Core migrations, one migration per PR, named for intent
-  (`AddOrderCancellation`). Never hand-edit the database or a generated migration's logic.
-  From `backend/`: `dotnet tool restore` then
-  `dotnet ef migrations add <Name> -p src/{{ dotnet_namespace }}.Infrastructure -s src/{{ dotnet_namespace }}.Api -o Persistence/Migrations`.
-- Tables: PascalCase plural (EF default). Every table has `CreatedAt`, `UpdatedAt`
-  (`datetime2`, UTC) and a `rowversion` column for optimistic concurrency.
-- Read queries: `AsNoTracking()` + projection (`Select`) to DTOs. No N+1: check generated SQL.
+- The database is the source of truth. Schema changes are new numbered scripts in
+  `backend/database/migrations/` (`0002_add_orders.sql`, ...), plain T-SQL, one change per script.
+  Never edit or rename a script that has been merged: add the next number instead.
+  DbUp runs pending scripts (journal table `dbup.SchemaVersions`): on start in Development,
+  in integration tests, and in deploys with `dotnet <Api>.dll --migrate` before the new version starts.
+- After adding a script run `node scripts/db-scaffold.mjs` (needs Docker). It rebuilds
+  `Domain/Entities/*.cs` and `Repositories/Generated/AppDbContext.cs` from a throwaway database.
+  Never hand-edit those files (a hook blocks it; `ScaffoldUpToDateTests` fails if they are stale).
+  Customise the context in `Repositories/AppDbContext.Partial.cs`; add members to an entity in a
+  `partial class` file outside `Entities/`.
+- Tables: PascalCase plural, `dbo` schema, `Id uniqueidentifier` primary key (the service sets
+  `Guid.CreateVersion7()`). Every table has `CreatedAt`, `UpdatedAt` (`datetime2`, UTC, set by
+  `AuditInterceptor`) and `RowVersion rowversion` for optimistic concurrency.
+- Read queries: `AsNoTracking()`. No N+1: check generated SQL.
 - No string-concatenated SQL. `FromSql` with interpolation (parameterised) only when LINQ can't.
-- Destructive migrations (drop/rename column) need an ADR and a two-step rollout.
+- Destructive scripts (drop/rename column) need an ADR and a two-step rollout.
 
 ## 7. Security
 
@@ -113,11 +139,11 @@ backend/src/
   from the identity provider (Keycloak; local realm in `keycloak/realm.json`, ADR 0003).
   Do not build login/password storage, do not add users or secrets to the realm file.
   Roles/permissions come from token claims; add an authorization policy, never check
-  claims by hand inside handlers.
+  claims by hand inside services.
 - AuthZ: a fallback policy requires an authenticated user on every endpoint.
-  Public endpoints must say `.AllowAnonymous()` explicitly.
+  Public actions must say `[AllowAnonymous]` explicitly.
 - Check resource ownership on every read/write by id (prevent IDOR). Write a test for it.
-- Validate every request with FluentValidation before it reaches a handler.
+- Validate every request with FluentValidation before it reaches a service.
 {% if include_frontend %}- Angular: never `bypassSecurityTrust*`; never bind user data to `[innerHTML]`.
 - The web app is served with a strict Content-Security-Policy (`frontend/default.conf.template`):
   no inline `<script>`, no `style="..."` attributes, no `eval`, no third-party script/CSS URLs.
@@ -131,7 +157,7 @@ backend/src/
 
 | Kind | Where | Rules |
 | --- | --- | --- |
-| Unit | `backend/tests/*.UnitTests` | Domain + handlers. Fakes only for things outside the process. |
+| Unit | `backend/tests/*.UnitTests` | Services with fake repositories (business rules, every branch) + validators. |
 | Integration | `backend/tests/*.IntegrationTests` | Real HTTP via `WebApplicationFactory`, real SQL Server{% if use_redis %}/Redis{% endif %} via Testcontainers. |
 | Architecture | `backend/tests/*.ArchitectureTests` | Layer rules. Do not edit to make code pass. |
 {% if include_frontend %}| Component | `frontend/src/**/*.spec.ts` | Vitest + Angular testing utilities. Test behaviour, not implementation. |
@@ -145,9 +171,9 @@ backend/src/
 - Each acceptance criterion in the spec maps to at least one named test.
 - Assert outcomes (returned values, rows in DB, HTTP body), not that a mock was called.
 - Cover the failure paths: invalid input, unauthorised, not found, conflict.
-- Mutation testing (Stryker.NET, `.github/workflows/mutation.yml`) runs weekly on Domain and
-  Application. A low score means tests that run code without checking it: strengthen the asserts.
-- Coverage minimum: {{ coverage_backend }}% lines on Domain + Application (unit + integration runs merged){% if include_frontend %}, {{ coverage_frontend }}% on frontend{% endif %}.
+- Mutation testing (Stryker.NET, `.github/workflows/mutation.yml`) runs weekly on
+  Services. A low score means tests that run code without checking it: strengthen the asserts.
+- Coverage minimum: {{ coverage_backend }}% lines on Services + Domain (unit + integration runs merged){% if include_frontend %}, {{ coverage_frontend }}% on frontend{% endif %}.
 {% if include_frontend %}
 ## 9. Frontend (Angular)
 
@@ -174,7 +200,7 @@ backend/src/
 - Conventional Commits: `feat(api): add order cancel endpoint`, `fix(web): …`, `test: …`,
   `refactor: …`, `chore(deps): …`. One logical change per commit.
 - Branch: `feat/<short-topic>` or `fix/<short-topic>`.
-- PR ≤ ~400 changed lines excluding generated files/migrations. Bigger → split.
+- PR ≤ ~400 changed lines excluding generated/scaffolded files. Bigger → split.
 - PR body follows `.github/pull_request_template.md` completely, including the verify output.
 
 ## 11. Where things are

@@ -1,0 +1,40 @@
+using System.Text.Json.Serialization;
+
+namespace {{ dotnet_namespace }}.Api.Common;
+
+/// <summary>
+/// The body of every response, success or error: <c>{ success, message, data }</c>.
+/// The HTTP status is still the real one (201, 400, 404, 409, 500...): clients, proxies,
+/// logs and the frontend interceptor decide on the status, the body adds the details.
+/// </summary>
+public class ApiResponse
+{
+    [JsonPropertyOrder(-3)]
+    public required bool Success { get; init; }
+
+    [JsonPropertyOrder(-2)]
+    public required string Message { get; init; }
+
+    /// <summary>Stable error code for the frontend to switch on, e.g. "TodoItem.NotFound". Errors only.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Code { get; init; }
+
+    /// <summary>Field name → messages, shown under each form field. Validation errors (400) only.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string[]>? Errors { get; init; }
+
+    /// <summary>Id of the request in the server logs, for support. Errors only.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TraceId { get; init; }
+
+    public static ApiResponse<T> Ok<T>(T data, string message = "Success") => new() { Success = true, Message = message, Data = data };
+
+    public static ApiResponse Ok(string message = "Success") => new() { Success = true, Message = message };
+}
+
+/// <summary>A successful response carrying data.</summary>
+public sealed class ApiResponse<T> : ApiResponse
+{
+    [JsonPropertyOrder(-1)]
+    public required T Data { get; init; }
+}

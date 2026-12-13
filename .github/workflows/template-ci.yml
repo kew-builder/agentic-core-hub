@@ -5,7 +5,7 @@ name: template-ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, company-style]
 
 permissions:
   contents: read

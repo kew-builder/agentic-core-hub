@@ -1,0 +1,11 @@
+namespace {{ dotnet_namespace }}.Services.Common;
+
+public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Page, int PageSize, int TotalCount);
+
+public sealed record PageRequest(int Page = 1, int PageSize = 20)
+{
+    public const int MaxPageSize = 100;
+
+    /// <summary>Rows to skip. A method, not a property, so it never shows up as a query parameter.</summary>
+    public int Skip() => (Page - 1) * PageSize;
+}

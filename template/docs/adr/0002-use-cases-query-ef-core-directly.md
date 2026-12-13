@@ -1,7 +1,7 @@
 # 0002 — Use cases query EF Core directly (no repository layer)
 
 Date: (project creation)
-Status: accepted
+Status: superseded by 0004
 
 ## Context
 Clean Architecture is often implemented with a repository interface per entity in

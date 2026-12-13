@@ -24,8 +24,18 @@ function item(overrides: Partial<TodoItemDto> = {}): TodoItemDto {
   };
 }
 
+/** Success body: `{ success: true, message, data }`. */
+function ok<T>(data: T) {
+  return { success: true, message: 'Success', data };
+}
+
+/** Error body: `{ success: false, message, code?, errors?, traceId? }`. */
+function fail(message: string, extra: object = {}) {
+  return { success: false, message, ...extra };
+}
+
 function page(items: TodoItemDto[]) {
-  return { items, page: 1, pageSize: 20, totalCount: items.length };
+  return ok({ items, page: 1, pageSize: 20, totalCount: items.length });
 }
 
 /** Real component + real HttpClient + real interceptors; only the network is fake. */
@@ -97,7 +107,7 @@ describe('TodoItemsPage', () => {
   });
 
   it('when loading fails, shows an error with retry instead of spinning forever', async () => {
-    await respond(backend.expectOne(listUrl), { title: 'Boom', status: 500, traceId: 't-1' }, 500);
+    await respond(backend.expectOne(listUrl), fail('Boom', { traceId: 't-1' }), 500);
 
     expect(el.textContent).toContain('Could not load your items.');
     expect(el.textContent).not.toContain('Loading');
@@ -114,7 +124,7 @@ describe('TodoItemsPage', () => {
     await typeTitleAndSubmit('Buy milk');
     const create = backend.expectOne({ method: 'POST', url: '/api/v1/todo-items' });
     expect(create.request.body).toEqual({ title: 'Buy milk' });
-    await respond(create, item(), 201);
+    await respond(create, ok(item()), 201);
     await respond(backend.expectOne(listUrl), page([item()]));
 
     expect(el.textContent).toContain('Buy milk');
@@ -138,11 +148,10 @@ describe('TodoItemsPage', () => {
     await typeTitleAndSubmit('   ');
     await respond(
       backend.expectOne({ method: 'POST', url: '/api/v1/todo-items' }),
-      {
-        title: 'One or more validation errors occurred.',
-        status: 400,
+      fail('One or more validation errors occurred.', {
+        code: 'Validation',
         errors: { Title: ["'Title' must not be empty."] },
-      },
+      }),
       400,
     );
 
@@ -157,7 +166,7 @@ describe('TodoItemsPage', () => {
     await typeTitleAndSubmit('Buy milk');
     await respond(
       backend.expectOne({ method: 'POST', url: '/api/v1/todo-items' }),
-      { title: 'Owner is required.', status: 400, errors: { OwnerId: ['Owner is required.'] } },
+      fail('Owner is required.', { errors: { OwnerId: ['Owner is required.'] } }),
       400,
     );
 
@@ -181,7 +190,7 @@ describe('TodoItemsPage', () => {
     await settle();
     await respond(
       backend.expectOne({ method: 'POST', url: '/api/v1/todo-items/id-1/complete' }),
-      item({ isDone: true }),
+      ok(item({ isDone: true })),
     );
     await respond(backend.expectOne(listUrl), page([item({ isDone: true })]));
 
@@ -195,7 +204,7 @@ describe('TodoItemsPage', () => {
     await settle();
     await respond(
       backend.expectOne({ method: 'POST', url: '/api/v1/todo-items/id-1/complete' }),
-      { title: 'Todo item is already completed.', status: 409, code: 'TodoItem.AlreadyCompleted' },
+      fail('Todo item is already completed.', { code: 'TodoItem.AlreadyCompleted' }),
       409,
     );
     await respond(backend.expectOne(listUrl), page([item({ isDone: true })]));
@@ -212,11 +221,10 @@ describe('TodoItemsPage', () => {
       .find((b) => b.textContent === 'Delete')!
       .click();
     await settle();
-    await respond(
-      backend.expectOne({ method: 'DELETE', url: '/api/v1/todo-items/id-1' }),
-      null,
-      204,
-    );
+    await respond(backend.expectOne({ method: 'DELETE', url: '/api/v1/todo-items/id-1' }), {
+      success: true,
+      message: 'Deleted',
+    });
     await respond(backend.expectOne(listUrl), page([]));
 
     expect(el.textContent).toContain('Nothing to do yet.');

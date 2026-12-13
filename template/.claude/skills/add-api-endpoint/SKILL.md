@@ -1,39 +1,44 @@
 ---
 name: add-api-endpoint
-description: Add or change a REST endpoint in the ASP.NET Core backend following Clean Architecture, with validation, auth, migration and tests. Use for any backend API work.
+description: Add or change a REST endpoint in the ASP.NET Core backend (Controller → Service → Repository, DB-first SQL scripts, { success, message, data } responses) with validation, auth and tests. Use for any backend API work.
 ---
 
 # Add an API endpoint
 
-Work inside-out, test-first. Run the named tests after each step.
+Work from the database out, test-first. Copy the shape of `TodoItems` at every step.
+Run the named tests after each step.
 
-1. **Domain** (`*.Domain`): add/extend the entity or value object and its rules.
-   Unit-test the rules (invariants, state transitions) first.
-2. **Application** (`*.Application/<Feature>/`):
-   - `XxxCommand` / `XxxQuery` record + `sealed XxxHandler` class with `HandleAsync`,
-     registered in `Application/DependencyInjection.cs`. Copy the shape of `TodoItems/`.
-   - `XxxValidator` (FluentValidation) for every input field.
-   - Handler returns `Result<T>` / a domain `Error` (add it to `<Feature>Errors.cs`); it does not
-     throw for expected failures. Multi-step writes go through `db.ExecuteInTransactionAsync`.
-   - Filter by owner inside the query (`t.OwnerId == user.UserId`) so other users' data is a 404.
-   - Unit-test validators and domain rules. Handlers are tested through the API (step 5)
-     because their logic is mostly queries that only a real database proves.
-3. **Infrastructure**: EF configuration + migration if the schema changes:
-   `dotnet ef migrations add <Intent> -p src/<Ns>.Infrastructure -s src/<Ns>.Api -o Persistence/Migrations`
-   (from `backend/`, after `dotnet tool restore`).
-   Check the generated migration by eye: no unexpected drops or renames.
-4. **Api**: endpoint in `Endpoints/<Feature>Endpoints.cs` (copy `TodoItemEndpoints.cs`):
-   - route `/api/v1/<plural-kebab>`, correct status codes (see CLAUDE.md §4),
-   - the fallback policy already requires auth; add a named policy for roles, or explicit `.AllowAnonymous()`,
-   - `.Validate<TCommand>()` for request bodies/query objects (→ 400), errors via `result.Error!.ToProblem()`
-     (never build ProblemDetails by hand, never try/catch in endpoints),
-   - `.WithName()`, `.WithSummary()`, `.Produces<T>()` for the success response,
-     `.ProducesProblem()` for each error status.
+1. **Schema** (only if it changes): add the next numbered script in `backend/database/migrations/`
+   (`0002_add_orders.sql`), plain T-SQL. Every table: `Id uniqueidentifier` PK, `CreatedAt`,
+   `UpdatedAt` (`datetime2`), `RowVersion rowversion`, an index for each common filter.
+   Never edit a merged script. Then run `node scripts/db-scaffold.mjs` and read the diff of
+   `Domain/Entities/` and `Repositories/Generated/` (never edit those by hand).
+2. **Repository** (`*.Repositories/<Feature>/`): `I<Feature>Repository` (public) +
+   `internal sealed class <Feature>Repository`, registered in `Repositories/DependencyInjection.cs`.
+   Queries only: filter by owner in every query by id (`t.OwnerId == ownerId`), `AsNoTracking()`
+   for reads. No business rules. Saving is `IUnitOfWork.SaveChangesAsync` (called by the service).
+3. **Service** (`*.Services/<Feature>/`):
+   - request records + `AbstractValidator<TRequest>` for every input field, DTO records
+     (never return an entity), `<Feature>Errors.cs` with every expected failure.
+   - `I<Feature>Service` + `public sealed class <Feature>Service`, registered in
+     `Services/DependencyInjection.cs`. All business rules live here. Return `Result<T>` /
+     an `Error`; do not throw for expected failures. Multi-step writes go through
+     `unitOfWork.ExecuteInTransactionAsync`.
+   - Unit-test every rule and branch with a fake repository (copy `TodoItemServiceTests.cs`),
+     and the validators (`ValidatorTests.cs`). Write the failing test first.
+4. **Controller** (`*.Api/Controllers/<Feature>Controller.cs`, copy `TodoItemsController.cs`):
+   - `public sealed class <Feature>Controller : BaseApiController`, `[Route("api/v1/<plural-kebab>")]`, `[Authorize]`
+     (or a named policy for roles; `[AllowAnonymous]` only on purpose).
+   - Each action: XML `<summary>`, `[HttpGet(Name = "...")]` etc., calls ONE service method and
+     returns `Respond(result)` / `RespondCreated(result, dto => location)`. Never pick an error
+     status by hand, never try/catch, never touch a repository.
+   - `[ProducesResponseType<ApiResponse<T>>(200 or 201)]` + `[ProducesResponseType<ApiResponse>(status)]`
+     for each error status the service can return.
 5. **Integration test** (`*.IntegrationTests`, copy `TodoItemsApiTests.cs`): real HTTP + real
-   SQL Server via the shared `ApiFactory`, a fresh user per test with `factory.CreateClientFor()`. Cover: happy path, 401 without token, 403/404
-   for another user's resource (IDOR), 400 invalid input, 409 for conflicts. Assert error
-   responses with `ProblemAssert.IsProblemAsync(response, status, code)`, and assert
-   DB state, not just status code. At least one error case per endpoint.
+   SQL Server via the shared `ApiFactory`, a fresh user per test with `factory.CreateClientFor()`.
+   Cover: happy path, 401 without token, 404 for another user's resource (IDOR), 400 invalid
+   input, 409 for conflicts. Assert with `ApiResponseAssert.IsSuccessAsync<T>` /
+   `IsErrorAsync(response, status, code)`, and assert DB state, not just the status code.
 6. The integration run fails `OpenApiContractTests` once and rewrites `backend/openapi/v1.json`.
    Read that diff (it is the API change reviewers see), commit it, and if the frontend exists
    regenerate its client: `cd frontend && npm run api:generate`.

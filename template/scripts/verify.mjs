@@ -31,8 +31,8 @@ function step(name, cmd, args, cwd = root) {
 step('test-guard', 'node', [path.join('scripts', 'test-guard.mjs')]);
 
 // 2. Backend
-// Coverage is collected from unit AND integration runs and merged: handlers are
-// tested against real SQL Server, so unit tests alone would undercount them.
+// Coverage is collected from unit AND integration runs and merged: services are
+// also exercised through the API against real SQL Server.
 // --quick skips integration tests and therefore the coverage gate as well.
 const backend = path.join(root, 'backend');
 if (existsSync(backend) && ['all', 'backend'].includes(scope)) {
@@ -55,7 +55,7 @@ if (existsSync(backend) && ['all', 'backend'].includes(scope)) {
   runTests('backend: architecture tests', '.ArchitectureTests', false);
   if (!quick) {
     runTests('backend: integration tests (Testcontainers SQL Server)', '.IntegrationTests', true);
-    step('backend: coverage gate (Domain + Application)', 'node', [
+    step('backend: coverage gate (Services + Domain)', 'node', [
       path.join('scripts', 'coverage-gate.mjs'), 'backend', String(quality.coverage.backend),
     ]);
   }

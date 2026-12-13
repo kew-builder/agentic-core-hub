@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../{{ dotnet_namespace }}.Domain/{{ dotnet_namespace }}.Domain.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="dbup-sqlserver" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
+{%- if use_redis %}
+    <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" />
+{%- endif %}
+  </ItemGroup>
+  <ItemGroup>
+    <!-- backend/database/migrations/*.sql ship inside this assembly; DatabaseMigrator runs them. -->
+    <EmbeddedResource Include="../../database/migrations/*.sql" LogicalName="migrations/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="{{ dotnet_namespace }}.UnitTests" />
+    <InternalsVisibleTo Include="{{ dotnet_namespace }}.IntegrationTests" />
+  </ItemGroup>
+</Project>

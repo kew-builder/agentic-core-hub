@@ -1,61 +1,98 @@
 using System.Reflection;
-using {{ dotnet_namespace }}.Infrastructure.Persistence;
+using {{ dotnet_namespace }}.Api.Common;
 using NetArchTest.Rules;
 
 namespace {{ dotnet_namespace }}.ArchitectureTests;
 
 /// <summary>
-/// Clean Architecture dependency rules. Human-owned: if a rule blocks you, the
+/// Controller → Service → Repository rules. Human-owned: if a rule blocks you, the
 /// design is wrong, not the rule. Changing a rule needs an ADR.
 /// </summary>
 public class LayerTests
 {
     private const string Ns = "{{ dotnet_namespace }}";
-    private static readonly Assembly Domain = typeof({{ dotnet_namespace }}.Domain.Common.Entity).Assembly;
-    private static readonly Assembly Application = typeof({{ dotnet_namespace }}.Application.DependencyInjection).Assembly;
-    private static readonly Assembly Infrastructure = typeof(AppDbContext).Assembly;
+    private static readonly Assembly Domain = typeof({{ dotnet_namespace }}.Domain.Common.Result).Assembly;
+    private static readonly Assembly Repositories = typeof({{ dotnet_namespace }}.Repositories.IUnitOfWork).Assembly;
+    private static readonly Assembly Services = typeof({{ dotnet_namespace }}.Services.DependencyInjection).Assembly;
+    private static readonly Assembly Api = typeof(BaseApiController).Assembly;
 
     [Fact]
     public void Domain_depends_on_nothing_else()
     {
         AssertNoDependency(Domain,
-            $"{Ns}.Application", $"{Ns}.Infrastructure", $"{Ns}.Api",
+            $"{Ns}.Repositories", $"{Ns}.Services", $"{Ns}.Api",
             "Microsoft.EntityFrameworkCore", "Microsoft.AspNetCore", "FluentValidation");
     }
 
     [Fact]
-    public void Application_does_not_depend_on_outer_layers_or_web()
+    public void Repositories_do_not_depend_on_services_or_web()
     {
-        AssertNoDependency(Application,
-            $"{Ns}.Infrastructure", $"{Ns}.Api", "Microsoft.AspNetCore", "Microsoft.EntityFrameworkCore.SqlServer");
+        AssertNoDependency(Repositories, $"{Ns}.Services", $"{Ns}.Api", "Microsoft.AspNetCore");
     }
 
     [Fact]
-    public void Infrastructure_does_not_depend_on_Api()
+    public void Services_use_repositories_not_the_DbContext_or_web()
     {
-        AssertNoDependency(Infrastructure, $"{Ns}.Api", "Microsoft.AspNetCore");
+        // Services talk to repository interfaces only: no DbContext, no EF queries, no HTTP types.
+        AssertNoDependency(Services,
+            $"{Ns}.Api", $"{Ns}.Repositories.Generated", "Microsoft.EntityFrameworkCore", "Microsoft.AspNetCore");
     }
 
     [Fact]
-    public void Handlers_are_sealed()
+    public void Controllers_call_services_not_repositories_or_the_database()
     {
-        var result = Types.InAssembly(Application)
-            .That().HaveNameEndingWith("Handler")
-            .Should().BeSealed()
+        var result = Types.InAssembly(Api)
+            .That().ResideInNamespace($"{Ns}.Api.Controllers")
+            .ShouldNot().HaveDependencyOnAny($"{Ns}.Repositories", "Microsoft.EntityFrameworkCore")
             .GetResult();
 
         result.IsSuccessful.ShouldBeTrue(Failing(result));
     }
 
     [Fact]
-    public void Domain_entities_have_no_public_setters()
+    public void Controllers_are_sealed_and_inherit_BaseApiController()
     {
-        var offenders = Domain.GetTypes()
-            .Where(t => t.IsClass && t.Namespace?.StartsWith($"{Ns}.Domain", StringComparison.Ordinal) == true)
-            .Where(t => t.Namespace != $"{Ns}.Domain.Common")
-            .SelectMany(t => t.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
-            .Where(p => p.SetMethod?.IsPublic == true)
-            .Select(p => $"{p.DeclaringType!.Name}.{p.Name}")
+        var result = Types.InAssembly(Api)
+            .That().ResideInNamespace($"{Ns}.Api.Controllers").And().AreClasses()
+            .Should().BeSealed().And().Inherit(typeof(BaseApiController)).And().HaveNameEndingWith("Controller")
+            .GetResult();
+
+        result.IsSuccessful.ShouldBeTrue(Failing(result));
+    }
+
+    [Fact]
+    public void Controller_actions_return_the_ApiResponse_wrapper()
+    {
+        var offenders = Api.GetTypes()
+            .Where(t => t.IsSubclassOf(typeof(BaseApiController)))
+            .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            .Where(m => !ReturnsApiResponse(m.ReturnType))
+            .Select(m => $"{m.DeclaringType!.Name}.{m.Name}")
+            .ToList();
+
+        offenders.ShouldBeEmpty("Actions must return (Task of) ActionResult<ApiResponse> or ActionResult<ApiResponse<T>>.");
+    }
+
+    [Fact]
+    public void Services_are_sealed_and_implement_their_interface()
+    {
+        var offenders = Services.GetTypes()
+            .Where(t => t.IsClass && !t.IsAbstract && t.Name.EndsWith("Service", StringComparison.Ordinal))
+            .Where(t => !t.IsSealed || t.GetInterface($"I{t.Name}") is null)
+            .Select(t => t.FullName)
+            .ToList();
+
+        offenders.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Repositories_implement_their_interface_and_are_internal()
+    {
+        // Internal = nothing outside the Repositories project can new one up or reach past the interface.
+        var offenders = Repositories.GetTypes()
+            .Where(t => t.IsClass && !t.IsAbstract && t.Name.EndsWith("Repository", StringComparison.Ordinal))
+            .Where(t => t.IsPublic || t.GetInterface($"I{t.Name}") is null)
+            .Select(t => t.FullName)
             .ToList();
 
         offenders.ShouldBeEmpty();
@@ -66,7 +103,7 @@ public class LayerTests
     {
         // NotFound/Validation/Conflict/Forbidden are returned as Result errors (Error.*),
         // so the inner layers must not define exceptions for them.
-        var offenders = new[] { Domain, Application }
+        var offenders = new[] { Domain, Repositories, Services }
             .SelectMany(a => a.GetTypes())
             .Where(t => typeof(Exception).IsAssignableFrom(t))
             .Where(t => new[] { "NotFound", "Validation", "Conflict", "Forbidden" }.Any(w => t.Name.Contains(w, StringComparison.Ordinal)))
@@ -74,6 +111,18 @@ public class LayerTests
             .ToList();
 
         offenders.ShouldBeEmpty();
+    }
+
+    private static bool ReturnsApiResponse(Type type)
+    {
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))
+        {
+            type = type.GetGenericArguments()[0];
+        }
+
+        return type.IsGenericType
+            && type.GetGenericTypeDefinition() == typeof(Microsoft.AspNetCore.Mvc.ActionResult<>)
+            && typeof(ApiResponse).IsAssignableFrom(type.GetGenericArguments()[0]);
     }
 
     private static void AssertNoDependency(Assembly assembly, params string[] forbidden)

@@ -2,14 +2,15 @@ import { HttpErrorResponse } from '@angular/common/http';
 
 /**
  * Every failed API call reaches callers as an ApiError (the error interceptor converts
- * HttpErrorResponse). Fields mirror the backend's ProblemDetails (RFC 9457).
+ * HttpErrorResponse). Fields mirror the backend's error body
+ * `{ success: false, message, code?, errors?, traceId? }`; `message` is the server's message.
  */
 export class ApiError extends Error {
   constructor(
     /** HTTP status; 0 when the server could not be reached. */
     readonly status: number,
-    /** Human-readable summary from the server (ProblemDetails.title). */
-    readonly title: string,
+    /** Human-readable message from the server, safe to show to the user. */
+    message: string,
     /** Machine-readable error code, e.g. "TodoItem.AlreadyCompleted". */
     readonly code: string | undefined,
     /** Correlates with the server log. Show it to the user for 5xx so they can report it. */
@@ -17,32 +18,32 @@ export class ApiError extends Error {
     /** Validation errors per field (400), keyed by the server's field name. */
     readonly fieldErrors: Readonly<Record<string, readonly string[]>>,
   ) {
-    super(title);
+    super(message);
     this.name = 'ApiError';
   }
 
   static fromHttp(response: HttpErrorResponse): ApiError {
     const body: unknown = response.error;
-    const problem = isRecord(body) ? body : {};
+    const wrapper = isRecord(body) ? body : {};
     const text = (key: string): string | undefined =>
-      typeof problem[key] === 'string' ? problem[key] : undefined;
-    const title =
-      text('title') ??
+      typeof wrapper[key] === 'string' ? wrapper[key] : undefined;
+    const message =
+      text('message') ??
       (response.status === 0
         ? 'The server could not be reached.'
         : response.statusText || 'Request failed.');
     return new ApiError(
       response.status,
-      title,
+      message,
       text('code'),
       text('traceId'),
-      fieldErrorsOf(problem),
+      fieldErrorsOf(wrapper),
     );
   }
 }
 
-function fieldErrorsOf(problem: Record<string, unknown>): Record<string, string[]> {
-  const errors = problem['errors'];
+function fieldErrorsOf(wrapper: Record<string, unknown>): Record<string, string[]> {
+  const errors = wrapper['errors'];
   if (!isRecord(errors)) return {};
   const result: Record<string, string[]> = {};
   for (const [field, messages] of Object.entries(errors)) {

@@ -12,7 +12,7 @@ Goal: a plan the human can approve in 2 minutes. No code in this step.
    **Questions** and stop there. Do not invent requirements.
 3. Break the work into tasks. Each task:
    - fits in one PR of at most ~400 changed lines,
-   - names the layer(s) it touches (Domain / Application / Infrastructure / Api / Web),
+   - names the layer(s) it touches (SQL script / Repository / Service / Controller / Web),
    - lists the acceptance criteria it covers, by number from the spec,
    - names the tests that will prove it (`Cancel_shipped_order_returns_409`),
    - says if it needs a migration or a new package (and why).

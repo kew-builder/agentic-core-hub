@@ -1,26 +1,49 @@
-using {{ dotnet_namespace }}.Api.Endpoints;
-using {{ dotnet_namespace }}.Api.Infrastructure;
-using {{ dotnet_namespace }}.Application;
-using {{ dotnet_namespace }}.Application.Abstractions;
-using {{ dotnet_namespace }}.Infrastructure;
-using {{ dotnet_namespace }}.Infrastructure.Persistence;
+using System.Text.Json.Serialization;
+using {{ dotnet_namespace }}.Api.Common;
+using {{ dotnet_namespace }}.Repositories;
+using {{ dotnet_namespace }}.Repositories.Database;
+using {{ dotnet_namespace }}.Services;
+using {{ dotnet_namespace }}.Services.Abstractions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
-using Microsoft.EntityFrameworkCore;
-using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Mvc.Formatters;
+using Microsoft.AspNetCore.WebUtilities;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddApplication();
-builder.Services.AddInfrastructure(builder.Configuration);
+// `dotnet <Api>.dll --migrate` runs pending database/migrations/*.sql and exits.
+// Deploy pipelines run this once before starting the new version, so app instances never race on schema.
+// `--create-database` also creates the database if missing (scripts/db-scaffold.mjs, local use).
+if (args.Contains("--migrate"))
+{
+    DatabaseMigrator.Migrate(
+        builder.Configuration.GetConnectionString("Default") ?? throw new InvalidOperationException("ConnectionStrings:Default is not set."),
+        createDatabase: args.Contains("--create-database"),
+        log: true);
+    return;
+}
 
-// Every error response is ProblemDetails (RFC 9457) with a traceId the user can report.
-builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx =>
-    ctx.ProblemDetails.Extensions.TryAdd("traceId", GlobalExceptionHandler.TraceIdOf(ctx.HttpContext)));
-builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-// Numbers are numbers: without this, .NET accepts "5" for ints and the OpenAPI document
-// types every number as `integer | string`, which leaks into the generated frontend client.
+builder.Services.AddServices();
+builder.Services.AddRepositories(builder.Configuration);
+
+builder.Services
+    .AddControllers(o =>
+    {
+        o.Filters.Add<ValidationFilter>();
+        // JSON bodies are application/json only. Without this the OpenAPI document also lists
+        // text/json and application/*+json, and the generated client sends the latter.
+        var json = o.InputFormatters.OfType<SystemTextJsonInputFormatter>().Single();
+        json.SupportedMediaTypes.Remove("text/json");
+        json.SupportedMediaTypes.Remove("application/*+json");
+    })
+    // Numbers are numbers: without this, .NET accepts "5" for ints and the OpenAPI document
+    // types every number as `integer | string`, which leaks into the generated frontend client.
+    .AddJsonOptions(o => o.JsonSerializerOptions.NumberHandling = JsonNumberHandling.Strict)
+    // Malformed JSON / wrong types → the same 400 { success: false, errors } as validation.
+    .ConfigureApiBehaviorOptions(o => o.InvalidModelStateResponseFactory = ValidationFilter.FromModelState);
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.NumberHandling = JsonNumberHandling.Strict);
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddProblemDetails(); // required by UseExceptionHandler; GlobalExceptionHandler always answers first
 builder.Services.AddOpenApi();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
@@ -31,14 +54,24 @@ builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
 builder.Services.AddAuthentication().AddJwtBearer(o => o.MapInboundClaims = false);
 
 // Secure by default: every endpoint needs an authenticated user unless it opts out
-// with AllowAnonymous().
+// with [AllowAnonymous].
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
 var app = builder.Build();
 
 app.UseExceptionHandler();
-app.UseStatusCodePages();
+// Bodyless errors from the framework (401, 403, 404 unknown route, 405) get the same wrapper.
+app.UseStatusCodePages(async ctx =>
+{
+    var http = ctx.HttpContext;
+    await http.Response.WriteAsJsonAsync(new ApiResponse
+    {
+        Success = false,
+        Message = ReasonPhrases.GetReasonPhrase(http.Response.StatusCode),
+        TraceId = BaseApiController.TraceIdOf(http),
+    });
+});
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -51,16 +84,14 @@ if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
 
 if (app.Environment.IsDevelopment())
 {
-    // Local convenience only. Deployed environments apply migrations in the release
-    // pipeline (migration bundle or SQL script) so app instances never race on schema.
-    using var scope = app.Services.CreateScope();
-    await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+    // Local convenience only: create the database and run pending scripts on start.
+    DatabaseMigrator.Migrate(app.Configuration.GetConnectionString("Default")!, createDatabase: true);
 }
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") }).AllowAnonymous();
 
-app.MapGroup("/api/v1").MapTodoItemEndpoints();
+app.MapControllers();
 
 await app.RunAsync();
 

@@ -77,7 +77,7 @@ use_redis:
 
 coverage_backend:
   type: int
-  help: Minimum line coverage % for Domain + Application (CI fails below)
+  help: Minimum line coverage % for Services + Domain (CI fails below)
   default: 80
   validator: "{% if coverage_backend < 0 or coverage_backend > 100 %}0-100{% endif %}"
 

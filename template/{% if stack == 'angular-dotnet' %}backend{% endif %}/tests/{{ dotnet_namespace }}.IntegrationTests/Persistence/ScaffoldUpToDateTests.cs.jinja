@@ -1,0 +1,83 @@
+using {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+
+namespace {{ dotnet_namespace }}.IntegrationTests.Persistence;
+
+/// <summary>
+/// DB-first guard: the database built from database/migrations/*.sql must match the scaffolded
+/// AppDbContext + entities that are committed. Fails when someone adds or changes a script
+/// and forgets `node scripts/db-scaffold.mjs` (or edits generated code by hand).
+/// </summary>
+public sealed class ScaffoldUpToDateTests(ApiFactory factory)
+{
+    private const string Fix = " Run `node scripts/db-scaffold.mjs` and commit the result.";
+
+    [Fact]
+    public async Task Every_dbo_table_and_column_matches_the_scaffolded_model()
+    {
+        var database = await ReadDatabaseColumnsAsync();
+        var model = await factory.WithDbAsync(db => Task.FromResult(ReadModelColumns(db.Model)));
+
+        model.Keys.Order().ShouldBe(database.Keys.Order(), "Tables in the database and the model differ." + Fix);
+        foreach (var (table, columns) in database)
+        {
+            model[table].OrderBy(c => c.Name).ShouldBe(columns.OrderBy(c => c.Name), $"Columns of {table} differ." + Fix);
+        }
+    }
+
+    private static Dictionary<string, List<Column>> ReadModelColumns(IModel model) =>
+        model.GetEntityTypes()
+            .Where(e => e.GetTableName() is not null && (e.GetSchema() ?? "dbo") == "dbo")
+            .ToDictionary(
+                e => e.GetTableName()!,
+                e =>
+                {
+                    var table = StoreObjectIdentifier.Table(e.GetTableName()!, e.GetSchema());
+                    return e.GetProperties()
+                        .Select(p => new Column(p.GetColumnName(table)!, Normalize(p.GetColumnType(table)), p.IsColumnNullable(table)))
+                        .ToList();
+                });
+
+    private async Task<Dictionary<string, List<Column>>> ReadDatabaseColumnsAsync()
+    {
+        const string sql = """
+            SELECT t.name, c.name, ty.name, c.max_length, c.precision, c.scale, c.is_nullable
+            FROM sys.tables t
+            JOIN sys.columns c ON c.object_id = t.object_id
+            JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+            WHERE SCHEMA_NAME(t.schema_id) = 'dbo'
+            """;
+        var result = new Dictionary<string, List<Column>>();
+        await using var connection = new SqlConnection(factory.ConnectionString);
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var command = new SqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+        while (await reader.ReadAsync(TestContext.Current.CancellationToken))
+        {
+            var type = SqlType(reader.GetString(2), reader.GetInt16(3), reader.GetByte(4), reader.GetByte(5));
+            var columns = result.TryGetValue(reader.GetString(0), out var list) ? list : result[reader.GetString(0)] = [];
+            columns.Add(new Column(reader.GetString(1), type, reader.GetBoolean(6)));
+        }
+
+        return result;
+    }
+
+    private static string SqlType(string name, short maxLength, byte precision, byte scale) => name switch
+    {
+        "nvarchar" or "nchar" => $"{name}({(maxLength == -1 ? "max" : (maxLength / 2).ToString(System.Globalization.CultureInfo.InvariantCulture))})",
+        "varchar" or "char" or "varbinary" or "binary" => $"{name}({(maxLength == -1 ? "max" : maxLength.ToString(System.Globalization.CultureInfo.InvariantCulture))})",
+        "decimal" or "numeric" => $"{name}({precision},{scale})",
+        "timestamp" => "rowversion",
+        _ => name,
+    };
+
+    private static string Normalize(string? columnType) => (columnType ?? "").Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant() switch
+    {
+        "datetime2(7)" => "datetime2",
+        var t => t,
+    };
+
+    private sealed record Column(string Name, string Type, bool Nullable);
+}

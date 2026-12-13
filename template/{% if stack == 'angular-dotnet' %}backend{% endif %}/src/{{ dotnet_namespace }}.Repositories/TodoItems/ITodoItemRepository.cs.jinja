@@ -1,0 +1,20 @@
+using {{ dotnet_namespace }}.Domain.Entities;
+
+namespace {{ dotnet_namespace }}.Repositories.TodoItems;
+
+/// <summary>
+/// Data access for dbo.TodoItems. Only queries and change tracking: no business rules.
+/// Every method takes the owner, so one user can never read or change another's rows.
+/// </summary>
+public interface ITodoItemRepository
+{
+    /// <summary>Tracked entity (changes are saved by <see cref="IUnitOfWork"/>), or null.</summary>
+    Task<TodoItem?> FindAsync(Guid id, string ownerId, CancellationToken ct);
+
+    /// <summary>Read-only page, newest first, plus the total row count for the owner.</summary>
+    Task<(IReadOnlyList<TodoItem> Items, int TotalCount)> ListAsync(string ownerId, int skip, int take, CancellationToken ct);
+
+    void Add(TodoItem item);
+
+    void Remove(TodoItem item);
+}

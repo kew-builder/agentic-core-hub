@@ -7,13 +7,13 @@ import { filter, map } from 'rxjs/operators';
 import { StrictHttpResponse } from '../../strict-http-response';
 import { RequestBuilder } from '../../request-builder';
 
-import { TodoItemDto } from '../../models/todo-item-dto';
+import { ApiResponseOfTodoItemDto } from '../../models/api-response-of-todo-item-dto';
 
 export interface GetTodoItem$Params {
   id: string;
 }
 
-export function getTodoItem(http: HttpClient, rootUrl: string, params: GetTodoItem$Params, context?: HttpContext): Observable<StrictHttpResponse<TodoItemDto>> {
+export function getTodoItem(http: HttpClient, rootUrl: string, params: GetTodoItem$Params, context?: HttpContext): Observable<StrictHttpResponse<ApiResponseOfTodoItemDto>> {
   const rb = new RequestBuilder(rootUrl, getTodoItem.PATH, 'get');
   if (params) {
     rb.path('id', params.id, {});
@@ -24,7 +24,7 @@ export function getTodoItem(http: HttpClient, rootUrl: string, params: GetTodoIt
   ).pipe(
     filter((r: any): r is HttpResponse<any> => r instanceof HttpResponse),
     map((r: HttpResponse<any>) => {
-      return r as StrictHttpResponse<TodoItemDto>;
+      return r as StrictHttpResponse<ApiResponseOfTodoItemDto>;
     })
   );
 }

@@ -7,14 +7,14 @@ import { filter, map } from 'rxjs/operators';
 import { StrictHttpResponse } from '../../strict-http-response';
 import { RequestBuilder } from '../../request-builder';
 
-import { CreateTodoItemCommand } from '../../models/create-todo-item-command';
-import { TodoItemDto } from '../../models/todo-item-dto';
+import { ApiResponseOfTodoItemDto } from '../../models/api-response-of-todo-item-dto';
+import { CreateTodoItemRequest } from '../../models/create-todo-item-request';
 
 export interface CreateTodoItem$Params {
-      body: CreateTodoItemCommand
+      body: CreateTodoItemRequest
 }
 
-export function createTodoItem(http: HttpClient, rootUrl: string, params: CreateTodoItem$Params, context?: HttpContext): Observable<StrictHttpResponse<TodoItemDto>> {
+export function createTodoItem(http: HttpClient, rootUrl: string, params: CreateTodoItem$Params, context?: HttpContext): Observable<StrictHttpResponse<ApiResponseOfTodoItemDto>> {
   const rb = new RequestBuilder(rootUrl, createTodoItem.PATH, 'post');
   if (params) {
     rb.body(params.body, 'application/json');
@@ -25,7 +25,7 @@ export function createTodoItem(http: HttpClient, rootUrl: string, params: Create
   ).pipe(
     filter((r: any): r is HttpResponse<any> => r instanceof HttpResponse),
     map((r: HttpResponse<any>) => {
-      return r as StrictHttpResponse<TodoItemDto>;
+      return r as StrictHttpResponse<ApiResponseOfTodoItemDto>;
     })
   );
 }

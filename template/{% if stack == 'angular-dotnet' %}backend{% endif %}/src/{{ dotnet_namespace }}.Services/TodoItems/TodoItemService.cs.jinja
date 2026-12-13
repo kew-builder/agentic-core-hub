@@ -1,0 +1,102 @@
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Domain.Entities;
+using {{ dotnet_namespace }}.Repositories;
+using {{ dotnet_namespace }}.Repositories.TodoItems;
+using {{ dotnet_namespace }}.Services.Abstractions;
+using {{ dotnet_namespace }}.Services.Common;
+using Microsoft.Extensions.Caching.Hybrid;
+
+namespace {{ dotnet_namespace }}.Services.TodoItems;
+
+/// <summary>
+/// Sample feature showing the conventions: business rules live here (entities are scaffolded
+/// data holders), data access goes through the repository, expected failures return
+/// <see cref="Error"/> values. Copy its shape for new features, then delete it.
+/// </summary>
+public sealed class TodoItemService(
+    ITodoItemRepository repository,
+    IUnitOfWork unitOfWork,
+    ICurrentUser user,
+    HybridCache cache,
+    TimeProvider clock) : ITodoItemService
+{
+    public async Task<PagedResult<TodoItemDto>> ListAsync(PageRequest page, CancellationToken ct)
+    {
+        var (items, total) = await repository.ListAsync(user.UserId, page.Skip(), page.PageSize, ct);
+        return new PagedResult<TodoItemDto>([.. items.Select(TodoItemDto.From)], page.Page, page.PageSize, total);
+    }
+
+    public async Task<Result<TodoItemDto>> GetAsync(Guid id, CancellationToken ct)
+    {
+        var ownerId = user.UserId;
+
+        // The repository filters by owner: another user's item looks exactly like a missing
+        // one (404, not 403), so ids cannot be probed.
+        var dto = await cache.GetOrCreateAsync(
+            CacheKey(ownerId, id),
+            async token =>
+            {
+                var item = await repository.FindAsync(id, ownerId, token);
+                return item is null ? null : TodoItemDto.From(item);
+            },
+            cancellationToken: ct);
+
+        return dto is null ? TodoItemErrors.NotFound : dto;
+    }
+
+    public async Task<Result<TodoItemDto>> CreateAsync(CreateTodoItemRequest request, CancellationToken ct)
+    {
+        var title = request.Title?.Trim() ?? string.Empty;
+        if (title.Length is 0 or > CreateTodoItemRequestValidator.TitleMaxLength)
+        {
+            return TodoItemErrors.InvalidTitle;
+        }
+
+        var item = new TodoItem
+        {
+            Id = Guid.CreateVersion7(),
+            OwnerId = user.UserId,
+            Title = title,
+        };
+        repository.Add(item);
+        await unitOfWork.SaveChangesAsync(ct);
+        return TodoItemDto.From(item);
+    }
+
+    public async Task<Result<TodoItemDto>> CompleteAsync(Guid id, CancellationToken ct)
+    {
+        var item = await repository.FindAsync(id, user.UserId, ct);
+        if (item is null)
+        {
+            return TodoItemErrors.NotFound;
+        }
+
+        if (item.IsDone)
+        {
+            return TodoItemErrors.AlreadyCompleted;
+        }
+
+        item.IsDone = true;
+        item.CompletedAt = clock.GetUtcNow().UtcDateTime;
+        await unitOfWork.SaveChangesAsync(ct);
+        await cache.RemoveAsync(CacheKey(user.UserId, id), ct);
+        return TodoItemDto.From(item);
+    }
+
+    public async Task<Result> DeleteAsync(Guid id, CancellationToken ct)
+    {
+        var item = await repository.FindAsync(id, user.UserId, ct);
+        if (item is null)
+        {
+            return TodoItemErrors.NotFound;
+        }
+
+        repository.Remove(item);
+        await unitOfWork.SaveChangesAsync(ct);
+        await cache.RemoveAsync(CacheKey(user.UserId, id), ct);
+        return Result.Success();
+    }
+
+    /// <summary>Cache keys include the owner so one user's entry can never serve another.</summary>
+    internal static string CacheKey(string ownerId, Guid id) => $"todo:{ownerId}:{id}";
+}

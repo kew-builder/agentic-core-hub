@@ -57,8 +57,15 @@ def test_core_files_exist(proj: Path):
         "docs/workflow.md", "docs/review-checklist.md", "docs/specs/_template.md",
         "docs/adr/0001-agentic-workflow-and-guardrails.md", "docs/architecture.md",
         "docs/adr/0002-use-cases-query-ef-core-directly.md",
+        "docs/adr/0004-controller-service-repository-db-first.md",
+        "scripts/db-scaffold.mjs", "backend/database/migrations/0001_create_todo_items.sql",
         "backend/AcmeOrders.slnx", "backend/global.json", "backend/Directory.Packages.props",
-        "backend/src/AcmeOrders.Domain/TodoItems/TodoItem.cs",
+        "backend/src/AcmeOrders.Domain/Entities/TodoItem.cs",
+        "backend/src/AcmeOrders.Repositories/Generated/AppDbContext.cs",
+        "backend/src/AcmeOrders.Repositories/TodoItems/TodoItemRepository.cs",
+        "backend/src/AcmeOrders.Services/TodoItems/TodoItemService.cs",
+        "backend/src/AcmeOrders.Api/Controllers/TodoItemsController.cs",
+        "backend/src/AcmeOrders.Api/Common/ApiResponse.cs",
         "backend/src/AcmeOrders.Api/Program.cs",
         "backend/tests/AcmeOrders.IntegrationTests/Infrastructure/ApiFactory.cs",
         "backend/tests/AcmeOrders.ArchitectureTests/LayerTests.cs",
@@ -79,7 +86,7 @@ def test_no_unrendered_jinja(proj: Path):
 
 def test_values_are_substituted(proj: Path):
     claude = (proj / "CLAUDE.md").read_text()
-    assert "AcmeOrders.Domain" in claude
+    assert "AcmeOrders.Services" in claude and "AcmeOrders.Repositories" in claude
     assert "SQL Server" in claude and "Postgres" not in claude
     assert json.loads((proj / "quality.json").read_text()) == {
         "coverage": {"backend": 80, "frontend": 70}, "mutation": {"backend": 50}}
@@ -102,6 +109,8 @@ def test_frontend_and_api_contract(proj: Path):
     contract = json.loads((proj / "backend/openapi/v1.json").read_text())
     assert contract["info"]["title"] == "AcmeOrders.Api | v1"
     assert "/api/v1/todo-items" in contract["paths"]
+    assert "ApiResponseOfTodoItemDto" in contract["components"]["schemas"]
+    assert "application/problem+json" not in json.dumps(contract)
     compose = yaml.safe_load((proj / "docker-compose.yml").read_text())
     assert compose["services"]["web"]["profiles"] == ["app"]
     assert compose["services"]["web"]["environment"]["KEYCLOAK_URL"] == "http://localhost:8081"
@@ -128,7 +137,7 @@ def test_keycloak_realm_and_security_workflows(proj: Path):
     assert compose["services"]["api"]["depends_on"]["keycloak"]["condition"] == "service_healthy"
     mutation = yaml.safe_load((proj / ".github/workflows/mutation.yml").read_text())
     assert mutation["jobs"]["stryker"]["strategy"]["matrix"]["project"] == [
-        "AcmeOrders.Domain.csproj", "AcmeOrders.Application.csproj"]
+        "AcmeOrders.Services.csproj"]
     stryker = json.loads((proj / "backend/stryker-config.json").read_text())["stryker-config"]
     assert stryker["test-runner"] == "mtp" and stryker["solution"] == "AcmeOrders.slnx"
     assert "--omit=dev" in (proj / "scripts/verify.mjs").read_text()
@@ -164,8 +173,9 @@ def test_backend_only(tmp_path: Path):
     assert "frontend" not in yaml.safe_load((p / ".github/workflows/ci.yml").read_text())["jobs"]
     assert "api:generate" not in (p / "backend/tests/AcmeOrders.IntegrationTests/Contract/OpenApiContractTests.cs").read_text()
     assert "npm" not in (p / ".github/dependabot.yml").read_text()
-    infra = (p / "backend/src/AcmeOrders.Infrastructure/AcmeOrders.Infrastructure.csproj").read_text()
-    assert "StackExchangeRedis" not in infra
+    repositories = (p / "backend/src/AcmeOrders.Repositories/AcmeOrders.Repositories.csproj").read_text()
+    assert "StackExchangeRedis" not in repositories
+    assert "Redis" not in (p / "backend/tests/AcmeOrders.IntegrationTests/Infrastructure/ApiFactory.cs").read_text()
     assert "Testcontainers.Redis" not in (p / "backend/tests/AcmeOrders.IntegrationTests/AcmeOrders.IntegrationTests.csproj").read_text()
 
 
@@ -173,9 +183,10 @@ def test_namespace_flows_into_paths_and_code(tmp_path: Path):
     p = render(tmp_path, dotnet_namespace="Contoso.Billing")
     program = p / "backend/src/Contoso.Billing.Api/Program.cs"
     assert program.is_file()
-    assert "using Contoso.Billing.Application;" in program.read_text()
-    migration = next((p / "backend/src/Contoso.Billing.Infrastructure/Persistence/Migrations").glob("*_InitialCreate.cs"))
-    assert "namespace Contoso.Billing.Infrastructure" in migration.read_text()
+    assert "using Contoso.Billing.Services;" in program.read_text()
+    context = p / "backend/src/Contoso.Billing.Repositories/Generated/AppDbContext.cs"
+    assert "namespace Contoso.Billing.Repositories.Generated;" in context.read_text()
+    assert "const ns = 'Contoso.Billing';" in (p / "scripts/db-scaffold.mjs").read_text()
 
 
 @pytest.mark.parametrize("answer", ["Bad Slug", "1abc"])
@@ -197,7 +208,10 @@ def test_slug_validation(tmp_path: Path, answer: str):
     ("backend/stryker-config.json", True),
     ("frontend/src/app/core/api/generated/functions.ts", True),
     ("frontend/src/app/features/orders/orders-page.ts", False),
-    ("backend/src/AcmeOrders.Domain/Order.cs", False),
+    ("backend/src/AcmeOrders.Services/Orders/OrderService.cs", False),
+    ("backend/src/AcmeOrders.Domain/Entities/TodoItem.cs", True),
+    ("backend/src/AcmeOrders.Repositories/Generated/AppDbContext.cs", True),
+    ("backend/src/AcmeOrders.Repositories/AppDbContext.Partial.cs", False),
     (".env.example", False),
     ("docs/specs/0001-x.md", False),
 ])
@@ -275,7 +289,7 @@ def test_coverage_gate_backend(proj: Path):
     report = proj / "backend/TestResults/x/coverage.cobertura.xml"
     report.parent.mkdir(parents=True)
     report.write_text("""<coverage><packages>
-      <package name="AcmeOrders.Domain"><classes><class filename="a.cs"><lines>
+      <package name="AcmeOrders.Services"><classes><class filename="a.cs"><lines>
         <line number="1" hits="1"/><line number="2" hits="0"/><line number="3" hits="2"/><line number="4" hits="1"/>
       </lines></class></classes></package>
       <package name="AcmeOrders.Api"><classes><class filename="b.cs"><lines>

@@ -4,7 +4,17 @@ Copier template for an **agentic software factory**: AI agents do ~80% of the wo
 (break down specs, write code and tests, verify, open PRs); the human does ~20%
 (specs, architecture decisions, review).
 
-Stack: **Angular + ASP.NET Core (.NET 10 LTS), Clean Architecture, EF Core, SQL Server, Redis, xUnit v3**.
+Stack: **Angular + ASP.NET Core (.NET 10 LTS), EF Core, SQL Server, Redis, xUnit v3**.
+
+## Two versions (branches)
+
+| Branch | Backend style | Use it with |
+| --- | --- | --- |
+| `main` | Clean Architecture: minimal API endpoints, one handler per use case, ProblemDetails, EF Core code-first migrations | `copier copy --trust gh:kew-builder/agentic-core-hub my-app` |
+| `company-style` | Controller → Service → Repository, every response `{ success, message, data }` (with real HTTP status), DB-first (SQL scripts + DbUp + `dotnet ef dbcontext scaffold`) | `copier copy --trust --vcs-ref company-style gh:kew-builder/agentic-core-hub my-app` |
+
+Both keep the same guardrails (verify gate, hooks, coverage, architecture tests, contract test,
+generated client). `copier update --trust --vcs-ref company-style` keeps a project on its branch.
 
 ## Use it
 
@@ -36,7 +46,7 @@ hooks after generating. Read `copier.yml` `_tasks` if you want to check what run
 | Test guards | `scripts/test-guard.mjs` | Fails on skipped/focused tests, EF InMemory/SQLite fakes, or a drop in test count |
 | Coverage gate | `scripts/coverage-gate.mjs` + `quality.json` | Domain + Application only, so wiring code can't pad the number |
 | Pre-push gate | `.githooks/pre-push` | GitHub Free can't enforce branch protection on private repos; this is the substitute |
-| Backend | `backend/` | .NET 10 LTS, Clean Architecture (Domain/Application/Infrastructure/Api), EF Core + SQL Server, JWT, ProblemDetails, HybridCache |
+| Backend | `backend/` | .NET 10 LTS, Controller → Service → Repository (Api/Services/Repositories/Domain), `{ success, message, data }` responses, DB-first SQL scripts (DbUp) + scaffolded EF Core, SQL Server, JWT, HybridCache |
 | Backend tests | `backend/tests/` | xUnit v3: unit, architecture (NetArchTest), integration against real SQL Server/Redis via Testcontainers with real signed JWTs |
 | CI | `.github/workflows/ci.yml` | Guards, gitleaks, backend verify; frontend jobs arrive with phase 3 |
 | Human review | `docs/review-checklist.md` | 10-15 min per PR; tests first, then IDOR and design |

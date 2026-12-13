@@ -21,7 +21,10 @@ dotnet_diagnostic.CA1031.severity = error
 [*.md]
 trim_trailing_whitespace = false
 
-# EF Core migrations are generated: no style rules, no coverage.
-[**/Migrations/*.cs]
-generated_code = true
+# Scaffolded from the database (scripts/db-scaffold.mjs): no analyzer rules.
+# Not `generated_code = true`: that turns off nullable annotations, and EF Core reads them
+# to know which columns are NOT NULL.
+[**/{Entities,Generated}/*.cs]
+charset = utf-8-bom
 dotnet_analyzer_diagnostic.severity = none
+dotnet_diagnostic.CS8618.severity = none

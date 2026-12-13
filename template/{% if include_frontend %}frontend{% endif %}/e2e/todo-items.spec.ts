@@ -48,10 +48,10 @@ test('when the API fails with 500 the user gets a reference to report', async ({
     route.request().method() === 'POST'
       ? route.fulfill({
           status: 500,
-          contentType: 'application/problem+json',
+          contentType: 'application/json',
           body: JSON.stringify({
-            title: 'An error occurred while processing your request.',
-            status: 500,
+            success: false,
+            message: 'An unexpected error occurred.',
             traceId: '00-e2e-trace-01',
           }),
         })
