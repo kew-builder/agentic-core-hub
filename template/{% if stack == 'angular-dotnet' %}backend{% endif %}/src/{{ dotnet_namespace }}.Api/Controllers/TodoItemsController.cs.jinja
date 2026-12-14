@@ -1,0 +1,55 @@
+using {{ dotnet_namespace }}.Api.Common;
+using {{ dotnet_namespace }}.Services.Common;
+using {{ dotnet_namespace }}.Services.TodoItems;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace {{ dotnet_namespace }}.Api.Controllers;
+
+/// <summary>
+/// Thin: take the request, call the service, wrap the result. Declare every status the action
+/// can return with [ProducesResponseType]: the OpenAPI contract (and the frontend client) is built from them.
+/// No business rules and no
+/// database access here (ArchitectureTests check the second one).
+/// </summary>
+[Route("api/v1/todo-items")]
+[Authorize]
+[Tags("TodoItems")]
+public sealed class TodoItemsController(ITodoItemService service) : BaseApiController
+{
+    /// <summary>List the caller's todo items, newest first.</summary>
+    [HttpGet(Name = "ListTodoItems")]
+    [ProducesResponseType<ApiResponse<PagedResult<TodoItemDto>>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<ApiResponse<PagedResult<TodoItemDto>>>> List([FromQuery] PageRequest paging, CancellationToken ct) =>
+        Ok(ApiResponse.Ok(await service.ListAsync(paging, ct)));
+
+    /// <summary>Get one of the caller's todo items.</summary>
+    [HttpGet("{id:guid}", Name = "GetTodoItem")]
+    [ProducesResponseType<ApiResponse<TodoItemDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ApiResponse<TodoItemDto>>> Get(Guid id, CancellationToken ct) =>
+        Respond(await service.GetAsync(id, ct));
+
+    /// <summary>Create a todo item owned by the caller.</summary>
+    [HttpPost(Name = "CreateTodoItem")]
+    [ProducesResponseType<ApiResponse<TodoItemDto>>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<ApiResponse<TodoItemDto>>> Create(CreateTodoItemRequest request, CancellationToken ct) =>
+        RespondCreated(await service.CreateAsync(request, ct), dto => $"/api/v1/todo-items/{dto.Id}");
+
+    /// <summary>Mark a todo item as done.</summary>
+    [HttpPost("{id:guid}/complete", Name = "CompleteTodoItem")]
+    [ProducesResponseType<ApiResponse<TodoItemDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ApiResponse<TodoItemDto>>> Complete(Guid id, CancellationToken ct) =>
+        Respond(await service.CompleteAsync(id, ct));
+
+    /// <summary>Delete a todo item.</summary>
+    [HttpDelete("{id:guid}", Name = "DeleteTodoItem")]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ApiResponse>> Delete(Guid id, CancellationToken ct) =>
+        Respond(await service.DeleteAsync(id, ct), "Deleted");
+}

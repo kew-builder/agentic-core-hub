@@ -1,0 +1,30 @@
+using {{ dotnet_namespace }}.Domain.Entities;
+using {{ dotnet_namespace }}.Repositories.Generated;
+using Microsoft.EntityFrameworkCore;
+
+namespace {{ dotnet_namespace }}.Repositories.TodoItems;
+
+internal sealed class TodoItemRepository(AppDbContext db) : ITodoItemRepository
+{
+    public Task<TodoItem?> FindAsync(Guid id, string ownerId, CancellationToken ct) =>
+        db.TodoItems.SingleOrDefaultAsync(t => t.Id == id && t.OwnerId == ownerId, ct);
+
+    public async Task<(IReadOnlyList<TodoItem> Items, int TotalCount)> ListAsync(string ownerId, int skip, int take, CancellationToken ct)
+    {
+        var query = db.TodoItems.AsNoTracking().Where(t => t.OwnerId == ownerId);
+
+        var total = await query.CountAsync(ct);
+        var items = await query
+            .OrderByDescending(t => t.CreatedAt)
+            .ThenBy(t => t.Id)
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync(ct);
+
+        return (items, total);
+    }
+
+    public void Add(TodoItem item) => db.TodoItems.Add(item);
+
+    public void Remove(TodoItem item) => db.TodoItems.Remove(item);
+}

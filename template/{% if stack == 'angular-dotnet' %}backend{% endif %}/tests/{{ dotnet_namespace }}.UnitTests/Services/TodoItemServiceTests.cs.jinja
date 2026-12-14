@@ -1,0 +1,201 @@
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Domain.Entities;
+using {{ dotnet_namespace }}.Repositories;
+using {{ dotnet_namespace }}.Repositories.TodoItems;
+using {{ dotnet_namespace }}.Services.Abstractions;
+using {{ dotnet_namespace }}.Services.Common;
+using {{ dotnet_namespace }}.Services.TodoItems;
+using Microsoft.Extensions.Caching.Hybrid;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace {{ dotnet_namespace }}.UnitTests.Services;
+
+/// <summary>
+/// Business rules of the service with a fake repository: fast, no database.
+/// The real SQL (filters, paging, concurrency) is covered by the integration tests.
+/// </summary>
+public sealed class TodoItemServiceTests : IDisposable
+{
+    private static readonly DateTime Now = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly FakeRepository _repository = new();
+    private readonly FakeUnitOfWork _unitOfWork = new();
+    private readonly ServiceProvider _provider;
+    private readonly TodoItemService _service;
+
+    public TodoItemServiceTests()
+    {
+        _provider = new ServiceCollection().AddHybridCache().Services.BuildServiceProvider();
+        _service = new TodoItemService(
+            _repository, _unitOfWork, new FixedUser("alice"), _provider.GetRequiredService<HybridCache>(), new FixedClock(Now));
+    }
+
+    [Fact]
+    public async Task Create_trims_title_sets_owner_and_saves()
+    {
+        var result = await _service.CreateAsync(new CreateTodoItemRequest("  Buy milk "), Ct);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Title.ShouldBe("Buy milk");
+        var row = _repository.Items.ShouldHaveSingleItem();
+        row.OwnerId.ShouldBe("alice");
+        row.Id.ShouldBe(result.Value.Id);
+        row.Id.ShouldNotBe(Guid.Empty);
+        _unitOfWork.Saves.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("   ")]
+    [InlineData(null)]
+    public async Task Create_rejects_blank_title_without_saving(string? title)
+    {
+        var result = await _service.CreateAsync(new CreateTodoItemRequest(title!), Ct);
+
+        result.Error.ShouldBe(TodoItemErrors.InvalidTitle);
+        _repository.Items.ShouldBeEmpty();
+        _unitOfWork.Saves.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Create_rejects_title_over_max_length_after_trim()
+    {
+        var title = " " + new string('x', CreateTodoItemRequestValidator.TitleMaxLength + 1) + " ";
+
+        (await _service.CreateAsync(new CreateTodoItemRequest(title), Ct)).Error.ShouldBe(TodoItemErrors.InvalidTitle);
+    }
+
+    [Fact]
+    public async Task Create_accepts_title_of_exactly_max_length()
+    {
+        var title = new string('x', CreateTodoItemRequestValidator.TitleMaxLength);
+
+        (await _service.CreateAsync(new CreateTodoItemRequest(title), Ct)).IsSuccess.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Complete_sets_done_and_completion_time()
+    {
+        var item = _repository.Seed("alice");
+
+        var result = await _service.CompleteAsync(item.Id, Ct);
+
+        result.Value.IsDone.ShouldBeTrue();
+        result.Value.CompletedAt.ShouldBe(Now);
+        item.IsDone.ShouldBeTrue();
+        _unitOfWork.Saves.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Complete_twice_is_a_conflict_and_does_not_save()
+    {
+        var item = _repository.Seed("alice", isDone: true);
+
+        (await _service.CompleteAsync(item.Id, Ct)).Error.ShouldBe(TodoItemErrors.AlreadyCompleted);
+        _unitOfWork.Saves.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Another_users_item_is_not_found_for_every_operation()
+    {
+        var item = _repository.Seed("bob");
+
+        (await _service.GetAsync(item.Id, Ct)).Error.ShouldBe(TodoItemErrors.NotFound);
+        (await _service.CompleteAsync(item.Id, Ct)).Error.ShouldBe(TodoItemErrors.NotFound);
+        (await _service.DeleteAsync(item.Id, Ct)).Error.ShouldBe(TodoItemErrors.NotFound);
+        _repository.Items.ShouldHaveSingleItem();
+        _unitOfWork.Saves.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Delete_removes_and_saves()
+    {
+        var item = _repository.Seed("alice");
+
+        (await _service.DeleteAsync(item.Id, Ct)).IsSuccess.ShouldBeTrue();
+        _repository.Items.ShouldBeEmpty();
+        _unitOfWork.Saves.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Get_after_complete_is_not_served_stale_from_cache()
+    {
+        var item = _repository.Seed("alice");
+        (await _service.GetAsync(item.Id, Ct)).Value.IsDone.ShouldBeFalse(); // warms cache
+
+        await _service.CompleteAsync(item.Id, Ct);
+
+        (await _service.GetAsync(item.Id, Ct)).Value.IsDone.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task List_maps_page_numbers_and_skip()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            _repository.Seed("alice");
+        }
+
+        var page = await _service.ListAsync(new PageRequest(2, 2), Ct);
+
+        page.Page.ShouldBe(2);
+        page.PageSize.ShouldBe(2);
+        page.TotalCount.ShouldBe(5);
+        page.Items.Count.ShouldBe(2);
+        _repository.LastSkip.ShouldBe(2);
+    }
+
+    public void Dispose() => _provider.Dispose();
+
+    private sealed class FakeRepository : ITodoItemRepository
+    {
+        public List<TodoItem> Items { get; } = [];
+
+        public int LastSkip { get; private set; }
+
+        public TodoItem Seed(string ownerId, bool isDone = false)
+        {
+            var item = new TodoItem { Id = Guid.NewGuid(), OwnerId = ownerId, Title = "Seeded", IsDone = isDone };
+            Items.Add(item);
+            return item;
+        }
+
+        public Task<TodoItem?> FindAsync(Guid id, string ownerId, CancellationToken ct) =>
+            Task.FromResult(Items.SingleOrDefault(t => t.Id == id && t.OwnerId == ownerId));
+
+        public Task<(IReadOnlyList<TodoItem> Items, int TotalCount)> ListAsync(string ownerId, int skip, int take, CancellationToken ct)
+        {
+            LastSkip = skip;
+            var mine = Items.Where(t => t.OwnerId == ownerId).ToList();
+            return Task.FromResult<(IReadOnlyList<TodoItem>, int)>((mine.Skip(skip).Take(take).ToList(), mine.Count));
+        }
+
+        public void Add(TodoItem item) => Items.Add(item);
+
+        public void Remove(TodoItem item) => Items.Remove(item);
+    }
+
+    private sealed class FakeUnitOfWork : IUnitOfWork
+    {
+        public int Saves { get; private set; }
+
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            Saves++;
+            return Task.FromResult(1);
+        }
+
+        public Task<Result> ExecuteInTransactionAsync(Func<CancellationToken, Task<Result>> work, CancellationToken cancellationToken = default) =>
+            work(cancellationToken);
+    }
+
+    private sealed class FixedUser(string userId) : ICurrentUser
+    {
+        public string UserId => userId;
+    }
+
+    private sealed class FixedClock(DateTime utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(utcNow);
+    }
+}

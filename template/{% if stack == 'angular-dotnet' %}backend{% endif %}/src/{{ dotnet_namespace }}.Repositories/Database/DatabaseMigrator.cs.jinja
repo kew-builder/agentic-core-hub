@@ -1,0 +1,53 @@
+using DbUp;
+using DbUp.Engine.Output;
+using Microsoft.Data.SqlClient;
+
+namespace {{ dotnet_namespace }}.Repositories.Database;
+
+/// <summary>
+/// Runs backend/database/migrations/*.sql (embedded in this assembly) that have not run yet,
+/// in name order, one transaction per script. The journal is dbup.SchemaVersions, outside
+/// dbo, so it never ends up in the scaffolded model.
+/// </summary>
+public static class DatabaseMigrator
+{
+    private const string JournalSchema = "dbup";
+
+    /// <summary>Brings the database up to the latest script. Throws if a script fails.</summary>
+    /// <param name="connectionString">Target database.</param>
+    /// <param name="createDatabase">Create the database first if missing. Local dev and tests only.</param>
+    /// <param name="log">Write progress to the console (the `--migrate` command).</param>
+    public static void Migrate(string connectionString, bool createDatabase = false, bool log = false)
+    {
+        if (createDatabase)
+        {
+            EnsureDatabase.For.SqlDatabase(connectionString, new NoOpUpgradeLog());
+        }
+
+        EnsureJournalSchema(connectionString);
+
+        var builder = DeployChanges.To
+            .SqlDatabase(connectionString)
+            .WithScriptsEmbeddedInAssembly(
+                typeof(DatabaseMigrator).Assembly,
+                name => name.StartsWith("migrations/", StringComparison.Ordinal))
+            .JournalToSqlTable(JournalSchema, "SchemaVersions")
+            .WithTransactionPerScript();
+        builder = log ? builder.LogToConsole() : builder.LogToNowhere();
+
+        var result = builder.Build().PerformUpgrade();
+        if (!result.Successful)
+        {
+            throw new InvalidOperationException($"Migration script '{result.ErrorScript?.Name}' failed.", result.Error);
+        }
+    }
+
+    private static void EnsureJournalSchema(string connectionString)
+    {
+        using var connection = new SqlConnection(connectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"IF SCHEMA_ID('{JournalSchema}') IS NULL EXEC('CREATE SCHEMA [{JournalSchema}]')";
+        command.ExecuteNonQuery();
+    }
+}

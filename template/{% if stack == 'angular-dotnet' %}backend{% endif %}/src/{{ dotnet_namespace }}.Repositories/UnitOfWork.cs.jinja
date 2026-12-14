@@ -1,0 +1,33 @@
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Repositories.Generated;
+using Microsoft.EntityFrameworkCore;
+
+namespace {{ dotnet_namespace }}.Repositories;
+
+internal sealed class UnitOfWork(AppDbContext db) : IUnitOfWork
+{
+    public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => db.SaveChangesAsync(cancellationToken);
+
+    public Task<Result> ExecuteInTransactionAsync(Func<CancellationToken, Task<Result>> work, CancellationToken cancellationToken = default)
+    {
+        // EnableRetryOnFailure forbids user-started transactions outside an execution
+        // strategy (it would throw). The strategy re-runs the whole delegate on a
+        // transient error, so the transaction and the work are retried together.
+        var strategy = db.Database.CreateExecutionStrategy();
+        return strategy.ExecuteAsync(async ct =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            var result = await work(ct);
+            if (result.IsFailure)
+            {
+                await transaction.RollbackAsync(ct);
+                db.ChangeTracker.Clear();
+                return result;
+            }
+
+            await transaction.CommitAsync(ct);
+            return result;
+        }, cancellationToken);
+    }
+}

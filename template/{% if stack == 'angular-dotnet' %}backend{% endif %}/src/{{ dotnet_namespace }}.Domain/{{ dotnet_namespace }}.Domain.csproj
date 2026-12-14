@@ -1,3 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Domain references nothing. Enforced by ArchitectureTests. -->
+  <!--
+    Entities (scaffolded from the database, Entities/*.cs) and Result/Error.
+    References nothing. Enforced by ArchitectureTests.
+  -->
 </Project>

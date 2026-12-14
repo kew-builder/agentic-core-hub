@@ -1,0 +1,18 @@
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Services.Common;
+
+namespace {{ dotnet_namespace }}.Services.TodoItems;
+
+/// <summary>Business logic for the caller's todo items. Returns Result, never HTTP types.</summary>
+public interface ITodoItemService
+{
+    Task<PagedResult<TodoItemDto>> ListAsync(PageRequest page, CancellationToken ct);
+
+    Task<Result<TodoItemDto>> GetAsync(Guid id, CancellationToken ct);
+
+    Task<Result<TodoItemDto>> CreateAsync(CreateTodoItemRequest request, CancellationToken ct);
+
+    Task<Result<TodoItemDto>> CompleteAsync(Guid id, CancellationToken ct);
+
+    Task<Result> DeleteAsync(Guid id, CancellationToken ct);
+}

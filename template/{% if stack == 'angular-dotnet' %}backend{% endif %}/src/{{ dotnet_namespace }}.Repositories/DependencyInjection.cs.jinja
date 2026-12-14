@@ -1,0 +1,45 @@
+using {{ dotnet_namespace }}.Repositories.Generated;
+using {{ dotnet_namespace }}.Repositories.TodoItems;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace {{ dotnet_namespace }}.Repositories;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddRepositories(this IServiceCollection services, IConfiguration configuration)
+    {
+        var sql = configuration.GetConnectionString("Default")
+            ?? throw new InvalidOperationException(
+                "ConnectionStrings:Default is not set. Use `dotnet user-secrets` locally or an environment variable.");
+
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<AuditInterceptor>();
+
+        // Retries transient SQL Server errors (failover, throttling, dropped connections).
+        // Manual transactions must go through IUnitOfWork.ExecuteInTransactionAsync.
+        services.AddDbContext<AppDbContext>((sp, o) => o
+            .UseSqlServer(sql, x => x.EnableRetryOnFailure())
+            .AddInterceptors(sp.GetRequiredService<AuditInterceptor>()));
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
+
+        // Repositories: one per table/aggregate. Register each new one here.
+        services.AddScoped<ITodoItemRepository, TodoItemRepository>();
+
+        // HybridCache = in-process L1{% if use_redis %} + Redis L2 (shared across instances){% endif %}.
+        services.AddHybridCache(o => o.DefaultEntryOptions = new() { Expiration = TimeSpan.FromMinutes(5) });
+{%- if use_redis %}
+        var redis = configuration.GetConnectionString("Redis");
+        if (!string.IsNullOrWhiteSpace(redis))
+        {
+            services.AddStackExchangeRedisCache(o => o.Configuration = redis);
+        }
+{%- endif %}
+
+        // Outbound HTTP clients: register with services.AddExternalHttpClient<TClient, TImpl>(...)
+        // (see External/ExternalHttpClient.cs) so every call gets retry + timeout + circuit breaker.
+        services.AddHealthChecks().AddDbContextCheck<AppDbContext>("sqlserver", tags: ["ready"]);
+        return services;
+    }
+}

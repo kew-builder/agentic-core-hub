@@ -43,7 +43,7 @@ export class TodoItemsPage {
       // 400 → messages under the fields. Shared failures (401/403/5xx/offline) were
       // already reported by the error interceptor; still clear the saving state.
       if (!applyServerErrors(this.form, error) && isOwnError(error))
-        this.formError.set(error.title);
+        this.formError.set(error.message);
     } finally {
       this.saving.set(false);
     }
@@ -62,7 +62,7 @@ export class TodoItemsPage {
     try {
       await action();
     } catch (error) {
-      if (isOwnError(error)) this.notifications.info(error.title);
+      if (isOwnError(error)) this.notifications.info(error.message);
     } finally {
       this.items.reload();
     }

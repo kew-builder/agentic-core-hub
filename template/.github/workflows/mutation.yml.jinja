@@ -13,12 +13,12 @@ permissions:
 
 jobs:
   stryker:
-    runs-on: ubuntu-latest  # Docker: Application is tested through integration tests (Testcontainers)
+    runs-on: ubuntu-latest  # Docker: services are also tested through integration tests (Testcontainers)
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        project: [{{ dotnet_namespace }}.Domain.csproj, {{ dotnet_namespace }}.Application.csproj]
+        project: [{{ dotnet_namespace }}.Services.csproj]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4

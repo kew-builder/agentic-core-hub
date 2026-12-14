@@ -3,12 +3,13 @@
     <UserSecretsId>{{ project_slug }}-api</UserSecretsId>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../{{ dotnet_namespace }}.Application/{{ dotnet_namespace }}.Application.csproj" />
-    <ProjectReference Include="../{{ dotnet_namespace }}.Infrastructure/{{ dotnet_namespace }}.Infrastructure.csproj" />
+    <ProjectReference Include="../{{ dotnet_namespace }}.Services/{{ dotnet_namespace }}.Services.csproj" />
+    <ProjectReference Include="../{{ dotnet_namespace }}.Repositories/{{ dotnet_namespace }}.Repositories.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <!-- `dotnet ef dbcontext scaffold` (scripts/db-scaffold.mjs) runs with this as startup project. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>

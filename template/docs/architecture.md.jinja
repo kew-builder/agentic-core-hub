@@ -6,34 +6,39 @@
 {% if include_frontend %}  Browser ── frontend/ (Angular 22, client generated from backend/openapi/v1.json)
               │ HTTPS + JWT, same origin /api (ng serve proxy / nginx)
               ▼
-{% endif %}  {{ dotnet_namespace }}.Api             endpoints, JWT auth, ProblemDetails, validation filter
-      │                         composition root (wires everything)
+{% endif %}  {{ dotnet_namespace }}.Api           Controllers → ApiResponse { success, message, data }, JWT auth,
+      │                              validation filter, exception handler, composition root
       ▼
-  {{ dotnet_namespace }}.Application     use cases (handlers), validators, IAppDbContext, ICurrentUser
+  {{ dotnet_namespace }}.Services      business rules (I<Feature>Service), DTOs, validators, <Feature>Errors
       │
       ▼
-  {{ dotnet_namespace }}.Domain          entities, rules, Result/Error (no dependencies)
-      ▲
-      │ implements IAppDbContext
-  {{ dotnet_namespace }}.Infrastructure  EF Core → SQL Server, migrations, HybridCache{% if use_redis %} (+ Redis){% endif %}, health checks
+  {{ dotnet_namespace }}.Repositories  I<Feature>Repository, IUnitOfWork, AppDbContext (scaffolded),
+      │                              DbUp migrator, HybridCache{% if use_redis %} (+ Redis){% endif %}, health checks
+      ▼
+  {{ dotnet_namespace }}.Domain        Entities (scaffolded from SQL Server), Result/Error (no dependencies)
+
+  backend/database/migrations/*.sql   the schema; source of truth (DB-first)
 ```
 
-Dependencies point inward. `ArchitectureTests` fail the build if they don't.
+Controllers never touch repositories; services never touch `DbContext` or HTTP.
+`ArchitectureTests` fail the build if they do.
 
 ## Request flow (example: POST /api/v1/todo-items)
 
-1. JwtBearer validates the token (issuer, audience, lifetime, signature). No token → 401.
-2. `ValidationFilter<CreateTodoItemCommand>` runs FluentValidation. Invalid → 400 `ValidationProblemDetails`.
-3. `CreateTodoItemHandler` builds the entity through `TodoItem.Create` (domain rules), saves via `IAppDbContext`.
-4. The handler returns `Result<TodoItemDto>`. The endpoint maps success → 201 + Location, `Error` → ProblemDetails
-   (Validation 400, NotFound 404, Conflict 409) via `ResultExtensions.ToProblem`.
-5. Anything unexpected → `GlobalExceptionHandler` → 500 ProblemDetails, logged; concurrency conflicts → 409.
+1. JwtBearer validates the token (issuer, audience, lifetime, signature). No token → 401 `{ success: false }`.
+2. `ValidationFilter` runs `CreateTodoItemRequestValidator`. Invalid → 400 with `errors` per field.
+3. `TodoItemsController.Create` calls `ITodoItemService.CreateAsync`.
+4. `TodoItemService` applies the rules (trim, length), builds the entity, `repository.Add`, `unitOfWork.SaveChangesAsync`.
+   `AuditInterceptor` stamps `CreatedAt`/`UpdatedAt`.
+5. The service returns `Result<TodoItemDto>`. `BaseApiController.RespondCreated` maps success → 201 + Location +
+   `{ success: true, data }`, an `Error` → 400/404/409 + `{ success: false, message, code }`.
+6. Anything unexpected → `GlobalExceptionHandler` → 500 `{ success: false, traceId }`, logged; concurrency conflicts → 409.
 
 {% if include_frontend %}## Errors in the browser
 
 ```
 HttpClient ─▶ OIDC authInterceptor (adds token for /api/ only)
-           ─▶ errorInterceptor: HttpErrorResponse → ApiError (status, title, code, traceId, fieldErrors)
+           ─▶ errorInterceptor: HttpErrorResponse → ApiError (status, message, code, traceId, fieldErrors)
                  401 → sign in again · 403 → toast · 0/5xx → toast with traceId
                  always rethrows
            ─▶ component: 400 → applyServerErrors(form) · 404/409 → message + reload · finally: stop loading
@@ -42,21 +47,22 @@ uncaught ─▶ GlobalErrorHandler (needs provideBrowserGlobalErrorListeners) �
 
 {% endif %}## Conventions worth knowing
 
-- **Expected failures are values, not exceptions.** Handlers return `Result`; exceptions mean bugs or outages.
+- **Expected failures are values, not exceptions.** Services return `Result`; exceptions mean bugs or outages.
+- **Real HTTP status inside the wrapper.** `{ success: false }` always comes with 4xx/5xx, never 200.
 - **Ownership is part of every query.** Another user's resource returns 404, so ids cannot be probed.
-- **Audit + concurrency on every table.** `CreatedAt`/`UpdatedAt` set in `AppDbContext.SaveChangesAsync`;
+- **Audit + concurrency on every table.** `CreatedAt`/`UpdatedAt` set by `AuditInterceptor`;
   `RowVersion` gives optimistic concurrency.
 - **Auth comes from Keycloak (ADR 0003).** The API sets `Authentication:Schemes:Bearer:Authority`
   (the realm URL) and `ValidAudiences`; locally the realm runs in docker compose.{% if include_frontend %}
   The browser signs in with OIDC code flow + PKCE and sends the access token to `/api/` only.{% endif %}
-- **Migrations:** applied automatically only in Development. Deployments apply them in the
-  release pipeline (`dotnet ef migrations bundle` or `dotnet ef migrations script --idempotent`).
+- **Schema scripts:** DbUp runs pending `database/migrations/*.sql` automatically only in Development.
+  Deployments run `dotnet <Api>.dll --migrate` once before starting the new version.
 
-## Why Clean Architecture here
-Business rules sit in a layer with no framework dependencies, so they are fast to
-unit-test and easy for an agent to change without touching HTTP or EF code. The cost
-is more files per feature; the `add-api-endpoint` skill and the `TodoItems` sample
-make that mechanical.
+## Why Controller → Service → Repository
+It is the structure the team already writes, so every line of AI-written code can be
+reviewed and changed by hand (ADR 0004). The cost is more files per feature and services
+that hold all the rules; the `add-api-endpoint` skill and the `TodoItems` sample make the
+files mechanical, and service unit tests keep the rules honest.
 
 ## Key decisions
 See `adr/`. Add an ADR before changing anything in this file.

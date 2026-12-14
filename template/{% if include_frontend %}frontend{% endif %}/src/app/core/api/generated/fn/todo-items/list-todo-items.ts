@@ -7,14 +7,14 @@ import { filter, map } from 'rxjs/operators';
 import { StrictHttpResponse } from '../../strict-http-response';
 import { RequestBuilder } from '../../request-builder';
 
-import { PagedResultOfTodoItemDto } from '../../models/paged-result-of-todo-item-dto';
+import { ApiResponseOfPagedResultOfTodoItemDto } from '../../models/api-response-of-paged-result-of-todo-item-dto';
 
 export interface ListTodoItems$Params {
   Page?: number;
   PageSize?: number;
 }
 
-export function listTodoItems(http: HttpClient, rootUrl: string, params?: ListTodoItems$Params, context?: HttpContext): Observable<StrictHttpResponse<PagedResultOfTodoItemDto>> {
+export function listTodoItems(http: HttpClient, rootUrl: string, params?: ListTodoItems$Params, context?: HttpContext): Observable<StrictHttpResponse<ApiResponseOfPagedResultOfTodoItemDto>> {
   const rb = new RequestBuilder(rootUrl, listTodoItems.PATH, 'get');
   if (params) {
     rb.query('Page', params.Page, {});
@@ -26,7 +26,7 @@ export function listTodoItems(http: HttpClient, rootUrl: string, params?: ListTo
   ).pipe(
     filter((r: any): r is HttpResponse<any> => r instanceof HttpResponse),
     map((r: HttpResponse<any>) => {
-      return r as StrictHttpResponse<PagedResultOfTodoItemDto>;
+      return r as StrictHttpResponse<ApiResponseOfPagedResultOfTodoItemDto>;
     })
   );
 }

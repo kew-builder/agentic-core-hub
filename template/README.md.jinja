@@ -24,10 +24,16 @@ dotnet tool restore
 cd src/{{ dotnet_namespace }}.Api
 # connection string lives in user-secrets, never in appsettings (use the password from .env)
 dotnet user-secrets set "ConnectionStrings:Default" "Server=localhost,1433;Database={{ project_slug | replace('-', '_') }};User Id=sa;Password=<MSSQL_SA_PASSWORD>;TrustServerCertificate=True"
-dotnet run                                                  # http://localhost:5080, migrates the DB in Development
+dotnet run                                                  # http://localhost:5080, creates the DB + runs database/migrations/*.sql in Development
 ```
 The API validates tokens from the local Keycloak (`docker compose up -d` starts it).
 OpenAPI document (Development only): http://localhost:5080/openapi/v1.json.
+Every response is `{ success, message, data }` with the real HTTP status (CLAUDE.md §4).
+
+### Change the database (DB-first)
+1. Add the next script in `backend/database/migrations/` (e.g. `0002_add_orders.sql`). Never edit a merged one.
+2. `node scripts/db-scaffold.mjs` (needs Docker) regenerates `Domain/Entities/*.cs` and `Repositories/Generated/AppDbContext.cs`.
+3. Review the diff, commit both. Deploys run `dotnet {{ dotnet_namespace }}.Api.dll --migrate` before starting the new version.
 The committed contract is `backend/openapi/v1.json` (kept current by `OpenApiContractTests`).
 {% if include_frontend %}
 ## Run the frontend locally

@@ -25,6 +25,7 @@ const rules = [
   [/^backend\/tests\/[^/]*ArchitectureTests\//, 'Architecture rules are human-owned. Fix the design, not the rule.'],
   [/^backend\/openapi\/v1\.json$/, 'API contract snapshot. Change the endpoints; the OpenAPI contract test rewrites this file.'],
   [/^frontend\/src\/app\/core\/api\/generated\//, 'Generated API client. Run `npm run api:generate` in frontend/ instead of editing.'],
+  [/^backend\/src\/[^/]+\.(Domain\/Entities|Repositories\/Generated)\//, 'Scaffolded from the database. Add a script in backend/database/migrations/ and run `node scripts/db-scaffold.mjs`; put extra members in a partial class outside this folder.'],
 ];
 
 for (const [pattern, reason] of rules) {

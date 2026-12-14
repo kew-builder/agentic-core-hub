@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Text.Json;
 using {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -13,8 +12,8 @@ using Microsoft.Extensions.Logging;
 namespace {{ dotnet_namespace }}.IntegrationTests.ErrorHandling;
 
 /// <summary>
-/// The safety net for exceptions that escape endpoints: correct status, ProblemDetails
-/// shape, no internals leaked, and the 500 is logged (.NET 10 no longer does that for us).
+/// The safety net for exceptions that escape controllers: correct status, ProblemDetails
+/// shape ({ success: false, message, traceId }), no internals leaked, and the 500 is logged (.NET 10 no longer does that for us).
 /// </summary>
 public sealed class ErrorHandlingTests(ApiFactory factory) : IDisposable
 {
@@ -24,20 +23,19 @@ public sealed class ErrorHandlingTests(ApiFactory factory) : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Unhandled_exception_returns_500_problem_without_internals_and_is_logged_with_trace_id()
+    public async Task Unhandled_exception_returns_500_wrapper_without_internals_and_is_logged_with_trace_id()
     {
         using var client = CreateClientWithFaults();
 
         var response = await client.GetAsync("/__faults/boom", Ct);
 
-        var problem = await ProblemAssert.IsProblemAsync(response, HttpStatusCode.InternalServerError);
+        var error = await ApiResponseAssert.IsErrorAsync(response, HttpStatusCode.InternalServerError);
         var body = await response.Content.ReadAsStringAsync(Ct);
         body.ShouldNotContain(SecretMessage);
         body.ShouldNotContain(" at ");
         body.ShouldNotContain(nameof(InvalidOperationException));
-        problem.Detail.ShouldBeNull();
 
-        var traceId = ((JsonElement)problem.Extensions["traceId"]!).GetString();
+        var traceId = error.TraceId;
         var entry = _logs.Entries.ShouldHaveSingleItem();
         entry.Level.ShouldBe(LogLevel.Error);
         entry.Exception!.Message.ShouldBe(SecretMessage);
@@ -45,13 +43,13 @@ public sealed class ErrorHandlingTests(ApiFactory factory) : IDisposable
     }
 
     [Fact]
-    public async Task Concurrency_conflict_returns_409_problem_and_is_logged_as_warning_not_error()
+    public async Task Concurrency_conflict_returns_409_wrapper_and_is_logged_as_warning_not_error()
     {
         using var client = CreateClientWithFaults();
 
         var response = await client.GetAsync("/__faults/concurrency", Ct);
 
-        await ProblemAssert.IsProblemAsync(response, HttpStatusCode.Conflict);
+        await ApiResponseAssert.IsErrorAsync(response, HttpStatusCode.Conflict);
         _logs.Entries.ShouldAllBe(e => e.Level < LogLevel.Error);
         _logs.Entries.ShouldContain(e => e.Level == LogLevel.Warning);
     }

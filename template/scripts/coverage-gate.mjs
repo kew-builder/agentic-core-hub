@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fails when line coverage of the core layers is below the threshold.
-// Only Domain + Application count for the backend: that is where business logic
-// lives. Counting Api/Infrastructure would let trivial wiring code pad the number.
+// Only Services + Domain count for the backend: that is where business logic
+// lives. Counting Api/Repositories would let wiring and generated code pad the number.
 //
 // Usage: node scripts/coverage-gate.mjs backend <minPercent>
 //        node scripts/coverage-gate.mjs frontend <minPercent>
@@ -30,13 +30,13 @@ let valid = 0;
 if (target === 'backend') {
   // Cobertura reports from Microsoft code coverage (one per test project run).
   // Merge them per source line (max hits) so a line covered by unit OR integration
-  // tests counts once, and keep only the Domain/Application packages.
+  // tests counts once, and keep only the Services/Domain packages.
   const lines = new Map();
   const reports = findFiles(path.join(root, 'backend', 'TestResults'), (f) => f.endsWith('.cobertura.xml'));
   for (const file of reports) {
     const xml = readFileSync(file, 'utf8');
     for (const pkg of xml.matchAll(/<package\s[^>]*name="([^"]+)"[^>]*>[\s\S]*?<\/package>/g)) {
-      if (!/\.(Domain|Application)$/.test(pkg[1])) continue;
+      if (!/\.(Domain|Services)$/.test(pkg[1])) continue;
       for (const cls of pkg[0].matchAll(/<class\s[^>]*filename="([^"]+)"[^>]*>[\s\S]*?<\/class>/g)) {
         for (const line of cls[0].matchAll(/<line\s+number="(\d+)"\s+hits="(\d+)"/g)) {
           const key = `${cls[1]}:${line[1]}`;

@@ -39,10 +39,10 @@ describe('errorInterceptor', () => {
     );
   }
 
-  it('rethrows a ProblemDetails response as ApiError with code, traceId and field errors', async () => {
+  it('rethrows an error response as ApiError with message, code, traceId and field errors', async () => {
     const error = await failWith(400, {
-      title: 'One or more validation errors occurred.',
-      status: 400,
+      success: false,
+      message: 'One or more validation errors occurred.',
       code: 'Validation',
       traceId: '00-abc-01',
       errors: { Title: ['Title is required.'] },
@@ -51,6 +51,7 @@ describe('errorInterceptor', () => {
     expect(error).toBeInstanceOf(ApiError);
     const apiError = error as ApiError;
     expect(apiError.status).toBe(400);
+    expect(apiError.message).toBe('One or more validation errors occurred.');
     expect(apiError.code).toBe('Validation');
     expect(apiError.traceId).toBe('00-abc-01');
     expect(apiError.fieldErrors).toEqual({ Title: ['Title is required.'] });
@@ -58,8 +59,8 @@ describe('errorInterceptor', () => {
   });
 
   it('leaves 404 and 409 to the caller without a toast', async () => {
-    await failWith(404, { title: 'Not found', status: 404 });
-    await failWith(409, { title: 'Already done', status: 409 });
+    await failWith(404, { success: false, message: 'Not found' });
+    await failWith(409, { success: false, message: 'Already done' });
 
     expect(notifications.toasts()).toEqual([]);
   });
@@ -82,8 +83,8 @@ describe('errorInterceptor', () => {
 
   it('on 500 shows a toast with the traceId and still rethrows', async () => {
     const error = await failWith(500, {
-      title: 'An error occurred',
-      status: 500,
+      success: false,
+      message: 'An unexpected error occurred.',
       traceId: '00-trace-01',
     });
 
@@ -102,10 +103,10 @@ describe('errorInterceptor', () => {
     expect(notifications.toasts()[0].message).toContain('Cannot reach the server');
   });
 
-  it('copes with a non-ProblemDetails error body', async () => {
+  it('copes with an error body that is not the API wrapper', async () => {
     const error = (await failWith(502, '<html>Bad gateway</html>')) as ApiError;
 
-    expect(error.title).toBe('Error');
+    expect(error.message).toBe('Error');
     expect(error.fieldErrors).toEqual({});
     expect(error.traceId).toBeUndefined();
   });

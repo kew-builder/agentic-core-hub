@@ -21,7 +21,7 @@ expect_pass() { "$@" || { echo "FAIL: '$*' failed on a clean change"; exit 1; };
 expect_pass gitleaks main
 
 # Clean change: both guards pass.
-echo "// harmless" >> backend/src/GuardCheck.Domain/TodoItems/TodoItem.cs
+echo "// harmless" >> backend/src/GuardCheck.Services/TodoItems/TodoItemService.cs
 git commit -qam "clean change"
 expect_pass gitleaks
 expect_pass env GUARD_BASE=main node scripts/test-guard.mjs
@@ -29,14 +29,14 @@ expect_pass env GUARD_BASE=main node scripts/test-guard.mjs
 # 1. A secret in the code (random token shaped like a GitHub PAT, generated here so this
 #    script itself contains no secret).
 token="ghp_$(node -e "const c='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';console.log(Array.from(require('crypto').randomBytes(36),b=>c[b%62]).join(''))")"
-printf 'namespace GuardCheck.Infrastructure;\ninternal static class Leaked\n{\n    public const string Token = "%s";\n}\n' "$token" \
-  > backend/src/GuardCheck.Infrastructure/Leaked.cs
+printf 'namespace GuardCheck.Repositories;\ninternal static class Leaked\n{\n    public const string Token = "%s";\n}\n' "$token" \
+  > backend/src/GuardCheck.Repositories/Leaked.cs
 git add -A && git commit -qm "leak a secret"
 expect_fail gitleaks
 git reset -q --hard HEAD~1
 
 # 2. A skipped backend test and a skipped frontend test.
-sed -i '0,/\[Fact\]/s//[Fact(Skip = "flaky")]/' backend/tests/GuardCheck.UnitTests/Domain/TodoItemTests.cs
+sed -i '0,/\[Fact\]/s//[Fact(Skip = "flaky")]/' backend/tests/GuardCheck.UnitTests/Services/TodoItemServiceTests.cs
 git commit -qam "skip a backend test"
 expect_fail env GUARD_BASE=main node scripts/test-guard.mjs
 git reset -q --hard HEAD~1

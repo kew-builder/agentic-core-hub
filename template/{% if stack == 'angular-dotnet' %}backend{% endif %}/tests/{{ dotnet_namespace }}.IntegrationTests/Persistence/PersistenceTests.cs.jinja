@@ -1,7 +1,9 @@
 using {{ dotnet_namespace }}.Domain.Common;
-using {{ dotnet_namespace }}.Domain.TodoItems;
-using {{ dotnet_namespace }}.Infrastructure.Persistence;
+using {{ dotnet_namespace }}.Domain.Entities;
+using {{ dotnet_namespace }}.Repositories;
+using {{ dotnet_namespace }}.Repositories.Generated;
 using {{ dotnet_namespace }}.IntegrationTests.Infrastructure;
+using {{ dotnet_namespace }}.Services.TodoItems;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -15,43 +17,43 @@ public class PersistenceTests(ApiFactory factory)
     [Fact]
     public async Task Transaction_commits_when_work_succeeds()
     {
-        var item = TodoItem.Create($"user-{Guid.NewGuid():N}", "Committed").Value;
+        var item = NewItem("Committed");
 
-        var result = await InScopeAsync(db => db.ExecuteInTransactionAsync(async ct =>
+        var result = await InScopeAsync((db, uow) => uow.ExecuteInTransactionAsync(async ct =>
         {
             db.TodoItems.Add(item);
-            await db.SaveChangesAsync(ct);
+            await uow.SaveChangesAsync(ct);
             return Result.Success();
         }, Ct));
 
         result.IsSuccess.ShouldBeTrue();
-        (await InScopeAsync(db => db.TodoItems.AnyAsync(t => t.Id == item.Id, Ct))).ShouldBeTrue();
+        (await InScopeAsync((db, _) => db.TodoItems.AnyAsync(t => t.Id == item.Id, Ct))).ShouldBeTrue();
     }
 
     [Fact]
     public async Task Transaction_rolls_back_saved_changes_when_work_returns_failure()
     {
-        var item = TodoItem.Create($"user-{Guid.NewGuid():N}", "Rolled back").Value;
+        var item = NewItem("Rolled back");
 
-        var result = await InScopeAsync(db => db.ExecuteInTransactionAsync(async ct =>
+        var result = await InScopeAsync((db, uow) => uow.ExecuteInTransactionAsync(async ct =>
         {
             db.TodoItems.Add(item);
-            await db.SaveChangesAsync(ct); // written inside the transaction...
+            await uow.SaveChangesAsync(ct); // written inside the transaction...
             return TodoItemErrors.AlreadyCompleted; // ...then a later step fails
         }, Ct));
 
         result.Error.ShouldBe(TodoItemErrors.AlreadyCompleted);
-        (await InScopeAsync(db => db.TodoItems.AnyAsync(t => t.Id == item.Id, Ct))).ShouldBeFalse();
+        (await InScopeAsync((db, _) => db.TodoItems.AnyAsync(t => t.Id == item.Id, Ct))).ShouldBeFalse();
     }
 
     [Fact]
     public async Task Stale_row_version_throws_concurrency_exception()
     {
-        var item = TodoItem.Create($"user-{Guid.NewGuid():N}", "Contended").Value;
-        await InScopeAsync(async db =>
+        var item = NewItem("Contended");
+        await InScopeAsync((db, _) =>
         {
             db.TodoItems.Add(item);
-            return await db.SaveChangesAsync(Ct);
+            return db.SaveChangesAsync(Ct);
         });
 
         using var scopeA = factory.Services.CreateScope();
@@ -61,16 +63,21 @@ public class PersistenceTests(ApiFactory factory)
         var copyA = await dbA.TodoItems.SingleAsync(t => t.Id == item.Id, Ct);
         var copyB = await dbB.TodoItems.SingleAsync(t => t.Id == item.Id, Ct);
 
-        copyB.Complete(DateTime.UtcNow);
+        copyB.IsDone = true;
         await dbB.SaveChangesAsync(Ct);
-        copyA.Complete(DateTime.UtcNow);
+        copyA.Title = "Edited";
 
         await Should.ThrowAsync<DbUpdateConcurrencyException>(() => dbA.SaveChangesAsync(Ct));
     }
 
-    private async Task<T> InScopeAsync<T>(Func<AppDbContext, Task<T>> work)
+    private static TodoItem NewItem(string title) =>
+        new() { Id = Guid.CreateVersion7(), OwnerId = $"user-{Guid.NewGuid():N}", Title = title };
+
+    private async Task<T> InScopeAsync<T>(Func<AppDbContext, IUnitOfWork, Task<T>> work)
     {
         using var scope = factory.Services.CreateScope();
-        return await work(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+        return await work(
+            scope.ServiceProvider.GetRequiredService<AppDbContext>(),
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>());
     }
 }
