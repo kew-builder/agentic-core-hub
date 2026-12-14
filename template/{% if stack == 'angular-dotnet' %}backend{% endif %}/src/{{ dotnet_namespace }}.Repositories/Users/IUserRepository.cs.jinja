@@ -1,0 +1,22 @@
+using {{ dotnet_namespace }}.Domain.Entities;
+
+namespace {{ dotnet_namespace }}.Repositories.Users;
+
+/// <summary>Data access for dbo.Users and dbo.RefreshTokens. No business rules.</summary>
+public interface IUserRepository
+{
+    /// <summary>Tracked user, or null. The column's collation decides case sensitivity (SQL Server default: case-insensitive).</summary>
+    Task<User?> FindByUserNameAsync(string userName, CancellationToken ct);
+
+    Task<bool> ExistsAsync(string userName, CancellationToken ct);
+
+    void Add(User user);
+
+    /// <summary>Tracked refresh token with its user, or null.</summary>
+    Task<RefreshToken?> FindRefreshTokenAsync(string tokenHash, CancellationToken ct);
+
+    /// <summary>Tracked, not yet revoked refresh tokens of the user.</summary>
+    Task<IReadOnlyList<RefreshToken>> ListActiveRefreshTokensAsync(Guid userId, CancellationToken ct);
+
+    void AddRefreshToken(RefreshToken token);
+}

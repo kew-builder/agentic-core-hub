@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// `npm run e2e`: start the whole stack with docker compose (SQL Server, Keycloak, API, web),
+// `npm run e2e`: start the whole stack with docker compose (SQL Server, API, web),
 // run Playwright against it, then stop the app containers.
-// Tests create their own Keycloak users with random passwords (admin password from .env).
+// Tests create their own users with random passwords (`--create-user` in the api container).
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,15 +18,8 @@ if (!existsSync(dotenv)) {
   copyFileSync(path.join(root, '.env.example'), dotenv);
   console.log('e2e: created .env from .env.example');
 }
-// Playwright needs the Keycloak admin password too (to create test users).
-const fromDotenv = Object.fromEntries(
-  readFileSync(dotenv, 'utf8')
-    .split(/\r?\n/)
-    .map((line) => line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/))
-    .filter((m) => m !== null)
-    .map((m) => [m[1], m[2]]),
-);
-const env = { ...fromDotenv, ...process.env, E2E_BASE_URL: baseUrl };
+// Every test signs in from this machine: lift the per-IP login limit for the e2e stack.
+const env = { AUTH_RATE_LIMIT_PER_MINUTE: '1000', ...process.env, E2E_BASE_URL: baseUrl };
 
 const run = (cmd, args, cwd) =>
   spawnSync(cmd, args, { cwd, env, stdio: 'inherit', shell: process.platform === 'win32' })

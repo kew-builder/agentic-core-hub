@@ -9,12 +9,13 @@
   "ConnectionStrings": {
     "Default": null
   },
-  "Authentication": {
-    "Schemes": {
-      "Bearer": {
-        "Authority": null,
-        "ValidAudiences": []
-      }
-    }
+  "Jwt": {
+    "Issuer": "{{ project_slug }}-api",
+    "Audience": "{{ project_slug }}",
+    "SigningKey": null,
+    "AccessTokenMinutes": 15
+  },
+  "Auth": {
+    "RateLimitPerMinute": 10
   }
 }

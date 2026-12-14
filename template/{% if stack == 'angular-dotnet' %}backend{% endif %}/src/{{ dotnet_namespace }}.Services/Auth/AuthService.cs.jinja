@@ -1,0 +1,164 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Domain.Entities;
+using {{ dotnet_namespace }}.Repositories;
+using {{ dotnet_namespace }}.Repositories.Users;
+using {{ dotnet_namespace }}.Services.Abstractions;
+
+namespace {{ dotnet_namespace }}.Services.Auth;
+
+/// <summary>
+/// Sign-in rules. Access token: short-lived JWT the frontend keeps in memory.
+/// Refresh token: random value in an HttpOnly cookie; only its SHA-256 is stored, it is
+/// replaced on every use (rotation), and presenting an already-used one revokes every session
+/// of that user (someone copied it).
+/// </summary>
+public sealed class AuthService(
+    IUserRepository users,
+    IUnitOfWork unitOfWork,
+    IPasswordHasher hasher,
+    ITokenIssuer tokens,
+    TimeProvider clock) : IAuthService
+{
+    public const int MaxFailedAttempts = 5;
+    public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(7);
+
+    public async Task<Result<AuthSession>> LoginAsync(LoginRequest request, CancellationToken ct)
+    {
+        var user = await users.FindByUserNameAsync(request.UserName.Trim(), ct);
+        if (user is null)
+        {
+            // Spend the same time as a real check, so response time does not reveal unknown names.
+            _ = hasher.Hash(request.Password);
+            return AuthErrors.InvalidCredentials;
+        }
+
+        var now = Now();
+        if (user.LockoutEndsAt > now)
+        {
+            return AuthErrors.LockedOut;
+        }
+
+        var check = hasher.Verify(user.PasswordHash, request.Password);
+        if (check == PasswordCheck.Failed)
+        {
+            user.FailedLoginCount++;
+            if (user.FailedLoginCount >= MaxFailedAttempts)
+            {
+                user.FailedLoginCount = 0;
+                user.LockoutEndsAt = now + LockoutDuration;
+            }
+
+            await unitOfWork.SaveChangesAsync(ct);
+            return AuthErrors.InvalidCredentials;
+        }
+
+        user.FailedLoginCount = 0;
+        user.LockoutEndsAt = null;
+        if (check == PasswordCheck.SuccessRehashNeeded)
+        {
+            user.PasswordHash = hasher.Hash(request.Password);
+        }
+
+        return await StartSessionAsync(user, now, ct);
+    }
+
+    public async Task<Result<AuthSession>> RefreshAsync(string? refreshToken, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(refreshToken))
+        {
+            return AuthErrors.InvalidRefreshToken;
+        }
+
+        var stored = await users.FindRefreshTokenAsync(HashToken(refreshToken), ct);
+        if (stored is null)
+        {
+            return AuthErrors.InvalidRefreshToken;
+        }
+
+        var now = Now();
+        if (stored.RevokedAt is not null)
+        {
+            // Reuse of a rotated token: the old value leaked. End every session of this user.
+            foreach (var token in await users.ListActiveRefreshTokensAsync(stored.UserId, ct))
+            {
+                token.RevokedAt = now;
+            }
+
+            await unitOfWork.SaveChangesAsync(ct);
+            return AuthErrors.InvalidRefreshToken;
+        }
+
+        if (stored.ExpiresAt <= now || stored.User.LockoutEndsAt > now)
+        {
+            return AuthErrors.InvalidRefreshToken;
+        }
+
+        stored.RevokedAt = now;
+        return await StartSessionAsync(stored.User, now, ct);
+    }
+
+    public async Task LogoutAsync(string? refreshToken, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(refreshToken))
+        {
+            return;
+        }
+
+        var stored = await users.FindRefreshTokenAsync(HashToken(refreshToken), ct);
+        if (stored is { RevokedAt: null })
+        {
+            stored.RevokedAt = Now();
+            await unitOfWork.SaveChangesAsync(ct);
+        }
+    }
+
+    public async Task<Result<AuthUserDto>> CreateUserAsync(CreateUserRequest request, CancellationToken ct)
+    {
+        var userName = request.UserName.Trim();
+        if (await users.ExistsAsync(userName, ct))
+        {
+            return AuthErrors.UserNameTaken;
+        }
+
+        var user = new User
+        {
+            Id = Guid.CreateVersion7(),
+            UserName = userName,
+            PasswordHash = hasher.Hash(request.Password),
+            Role = request.Role,
+        };
+        users.Add(user);
+        await unitOfWork.SaveChangesAsync(ct);
+        return AuthUserDto.From(user);
+    }
+
+    private async Task<Result<AuthSession>> StartSessionAsync(User user, DateTime now, CancellationToken ct)
+    {
+        var refreshToken = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var expiresAt = now + RefreshTokenLifetime;
+        users.AddRefreshToken(new RefreshToken
+        {
+            Id = Guid.CreateVersion7(),
+            UserId = user.Id,
+            TokenHash = HashToken(refreshToken),
+            ExpiresAt = expiresAt,
+        });
+        await unitOfWork.SaveChangesAsync(ct);
+
+        var access = tokens.Issue(user);
+        return new AuthSession(
+            new AuthTokenDto(access.Token, access.ExpiresAt, AuthUserDto.From(user)),
+            refreshToken,
+            expiresAt);
+    }
+
+    /// <summary>SHA-256 is enough here (unlike passwords): the token is 256 random bits, nothing to brute-force.</summary>
+    internal static string HashToken(string token) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    private DateTime Now() => clock.GetUtcNow().UtcDateTime;
+}

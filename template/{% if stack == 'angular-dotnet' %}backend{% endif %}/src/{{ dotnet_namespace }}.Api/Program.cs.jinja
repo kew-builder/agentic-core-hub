@@ -1,10 +1,10 @@
 using System.Text.Json.Serialization;
+using {{ dotnet_namespace }}.Api.Auth;
 using {{ dotnet_namespace }}.Api.Common;
 using {{ dotnet_namespace }}.Repositories;
 using {{ dotnet_namespace }}.Repositories.Database;
 using {{ dotnet_namespace }}.Services;
 using {{ dotnet_namespace }}.Services.Abstractions;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Mvc.Formatters;
 using Microsoft.AspNetCore.WebUtilities;
@@ -48,17 +48,20 @@ builder.Services.AddOpenApi();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
 
-// JWT bearer validated against the identity provider (Keycloak). Settings come from
-// configuration section Authentication:Schemes:Bearer (Authority, ValidAudiences, ...):
-// appsettings.Development.json points at the Keycloak in docker-compose.yml.
-builder.Services.AddAuthentication().AddJwtBearer(o => o.MapInboundClaims = false);
-
-// Secure by default: every endpoint needs an authenticated user unless it opts out
-// with [AllowAnonymous].
-builder.Services.AddAuthorizationBuilder()
-    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+// The API issues and validates its own JWTs (Auth/AuthSetup.cs, docs/adr/0005).
+// Also: fallback policy = every endpoint needs a signed-in user unless [AllowAnonymous],
+// and the "auth" rate limit for the sign-in endpoints.
+builder.Services.AddJwtAuth(builder.Configuration);
 
 var app = builder.Build();
+
+// `CREATE_USER_PASSWORD=... dotnet <Api>.dll --create-user <name> [--role Admin]` adds a user and exits.
+// The password comes from the environment, never the command line (shell history, process list).
+if (args.Contains("--create-user"))
+{
+    Environment.ExitCode = await CreateUserCommand.RunAsync(app.Services, args);
+    return;
+}
 
 app.UseExceptionHandler();
 // Bodyless errors from the framework (401, 403, 404 unknown route, 405) get the same wrapper.
@@ -74,6 +77,7 @@ app.UseStatusCodePages(async ctx =>
 });
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 // The OpenAPI document is the contract the frontend client is generated from.
 // Not exposed in deployed environments. "Testing" = integration tests (contract snapshot).

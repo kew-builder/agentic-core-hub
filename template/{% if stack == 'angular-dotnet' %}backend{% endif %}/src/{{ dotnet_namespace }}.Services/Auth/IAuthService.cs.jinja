@@ -1,0 +1,16 @@
+using {{ dotnet_namespace }}.Domain.Common;
+
+namespace {{ dotnet_namespace }}.Services.Auth;
+
+public interface IAuthService
+{
+    Task<Result<AuthSession>> LoginAsync(LoginRequest request, CancellationToken ct);
+
+    /// <summary>Swaps a refresh token for a new access token and a new refresh token (rotation).</summary>
+    Task<Result<AuthSession>> RefreshAsync(string? refreshToken, CancellationToken ct);
+
+    /// <summary>Revokes the refresh token. Always succeeds, so it reveals nothing.</summary>
+    Task LogoutAsync(string? refreshToken, CancellationToken ct);
+
+    Task<Result<AuthUserDto>> CreateUserAsync(CreateUserRequest request, CancellationToken ct);
+}

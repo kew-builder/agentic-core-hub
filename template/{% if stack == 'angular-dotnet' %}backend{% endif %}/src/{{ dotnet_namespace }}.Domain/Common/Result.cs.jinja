@@ -11,6 +11,7 @@ public enum ErrorType
     NotFound,
     Conflict,
     Forbidden,
+    Unauthorized,
 }
 
 /// <summary>An expected failure. <paramref name="Fields"/> carries per-field messages for validation errors.</summary>
@@ -25,6 +26,9 @@ public sealed record Error(
     public static Error Conflict(string code, string description) => new(code, description, ErrorType.Conflict);
 
     public static Error Forbidden(string code, string description) => new(code, description, ErrorType.Forbidden);
+
+    /// <summary>Not signed in, or the credentials/session are not valid (401).</summary>
+    public static Error Unauthorized(string code, string description) => new(code, description, ErrorType.Unauthorized);
 
     /// <summary>A broken rule on one input field (shown under that field in the UI).</summary>
     public static Error Validation(string code, string description, string field) =>

@@ -26,7 +26,7 @@ jobs:
       - name: docker compose config is valid
         run: |
           copier copy --trust --defaults -d project_name="Ci Check" . /tmp/ci-check
-          cd /tmp/ci-check && MSSQL_SA_PASSWORD=x KEYCLOAK_ADMIN_PASSWORD=x docker compose --profile app config -q
+          cd /tmp/ci-check && MSSQL_SA_PASSWORD=x JWT_SIGNING_KEY=x docker compose --profile app config -q
 
   generated-project:
     # Render the template with default answers and run the generated project's own

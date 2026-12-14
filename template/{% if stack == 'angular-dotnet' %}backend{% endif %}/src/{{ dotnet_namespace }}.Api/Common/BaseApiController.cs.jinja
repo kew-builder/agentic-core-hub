@@ -6,7 +6,7 @@ namespace {{ dotnet_namespace }}.Api.Common;
 
 /// <summary>
 /// Base for every controller. The one place that turns a service Result into HTTP:
-/// success → 200/201 + <c>{ success: true, data }</c>, Error → 400/403/404/409 + <c>{ success: false, message, code }</c>.
+/// success → 200/201 + <c>{ success: true, data }</c>, Error → 400/401/403/404/409 + <c>{ success: false, message, code }</c>.
 /// Controllers never pick status codes for failures themselves.
 /// </summary>
 [ApiController]
@@ -37,6 +37,7 @@ public abstract class BaseApiController : ControllerBase
             ErrorType.NotFound => StatusCodes.Status404NotFound,
             ErrorType.Conflict => StatusCodes.Status409Conflict,
             ErrorType.Forbidden => StatusCodes.Status403Forbidden,
+            ErrorType.Unauthorized => StatusCodes.Status401Unauthorized,
             _ => throw new ArgumentOutOfRangeException(nameof(error), error.Type, "Unmapped error type."),
         };
 

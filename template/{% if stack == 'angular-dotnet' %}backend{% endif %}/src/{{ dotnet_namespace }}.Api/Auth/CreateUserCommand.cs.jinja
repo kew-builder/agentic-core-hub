@@ -1,0 +1,47 @@
+using {{ dotnet_namespace }}.Services.Auth;
+
+namespace {{ dotnet_namespace }}.Api.Auth;
+
+/// <summary>
+/// The only way to add users in the template (there is no sign-up page on purpose: add one as
+/// a feature when the product needs it). Runs the same validation and service as the API.
+/// </summary>
+internal static class CreateUserCommand
+{
+    public static async Task<int> RunAsync(IServiceProvider services, string[] args)
+    {
+        var userName = ValueAfter(args, "--create-user");
+        var role = ValueAfter(args, "--role") ?? Roles.User;
+        var password = Environment.GetEnvironmentVariable("CREATE_USER_PASSWORD");
+        if (userName is null || string.IsNullOrEmpty(password))
+        {
+            await Console.Error.WriteLineAsync("Usage: CREATE_USER_PASSWORD=<password> dotnet <Api>.dll --create-user <name> [--role User|Admin]");
+            return 2;
+        }
+
+        using var scope = services.CreateScope();
+        var request = new CreateUserRequest(userName, password, role);
+        var validation = await new CreateUserRequestValidator().ValidateAsync(request);
+        if (!validation.IsValid)
+        {
+            await Console.Error.WriteLineAsync(string.Join(Environment.NewLine, validation.Errors.Select(e => e.ErrorMessage)));
+            return 1;
+        }
+
+        var result = await scope.ServiceProvider.GetRequiredService<IAuthService>().CreateUserAsync(request, CancellationToken.None);
+        if (result.IsFailure)
+        {
+            await Console.Error.WriteLineAsync(result.Error!.Description);
+            return 1;
+        }
+
+        Console.WriteLine($"Created user {result.Value.UserName} ({result.Value.Role}).");
+        return 0;
+    }
+
+    private static string? ValueAfter(string[] args, string name)
+    {
+        var i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal) ? args[i + 1] : null;
+    }
+}

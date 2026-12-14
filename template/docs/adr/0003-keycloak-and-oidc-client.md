@@ -1,7 +1,7 @@
 # 0003 — Keycloak as identity provider, generic OIDC client in Angular
 
 Date: (project creation)
-Status: accepted
+Status: superseded by 0005 (the API issues its own tokens)
 
 ## Context
 The API must not store passwords or issue tokens (CLAUDE.md §7). It needs an identity

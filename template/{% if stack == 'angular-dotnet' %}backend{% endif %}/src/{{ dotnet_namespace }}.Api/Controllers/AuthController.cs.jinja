@@ -1,0 +1,71 @@
+using {{ dotnet_namespace }}.Api.Auth;
+using {{ dotnet_namespace }}.Api.Common;
+using {{ dotnet_namespace }}.Domain.Common;
+using {{ dotnet_namespace }}.Services.Auth;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+
+namespace {{ dotnet_namespace }}.Api.Controllers;
+
+/// <summary>
+/// Sign in / out. The refresh token lives only in an HttpOnly cookie scoped to this route:
+/// page scripts can never read it, and the browser sends it nowhere else.
+/// </summary>
+[Route("api/v1/auth")]
+[AllowAnonymous]
+[Tags("Auth")]
+public sealed class AuthController(IAuthService service) : BaseApiController
+{
+    internal const string RefreshCookie = "refresh_token";
+    private const string CookiePath = "/api/v1/auth";
+
+    /// <summary>Sign in with user name and password.</summary>
+    [HttpPost("login", Name = "Login")]
+    [EnableRateLimiting(AuthSetup.RateLimitPolicy)]
+    [ProducesResponseType<ApiResponse<AuthTokenDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<ApiResponse<AuthTokenDto>>> Login(LoginRequest request, CancellationToken ct) =>
+        RespondWithSession(await service.LoginAsync(request, ct));
+
+    /// <summary>New access token from the refresh-token cookie. The cookie is replaced.</summary>
+    [HttpPost("refresh", Name = "RefreshToken")]
+    [ProducesResponseType<ApiResponse<AuthTokenDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<ApiResponse<AuthTokenDto>>> Refresh(CancellationToken ct) =>
+        RespondWithSession(await service.RefreshAsync(Request.Cookies[RefreshCookie], ct));
+
+    /// <summary>Sign out: revoke the refresh token and clear the cookie.</summary>
+    [HttpPost("logout", Name = "Logout")]
+    [ProducesResponseType<ApiResponse>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse>> Logout(CancellationToken ct)
+    {
+        await service.LogoutAsync(Request.Cookies[RefreshCookie], ct);
+        Response.Cookies.Delete(RefreshCookie, CookieOptions(expires: null));
+        return Ok(ApiResponse.Ok("Signed out"));
+    }
+
+    private ActionResult<ApiResponse<AuthTokenDto>> RespondWithSession(Result<AuthSession> result)
+    {
+        if (result.IsFailure)
+        {
+            Response.Cookies.Delete(RefreshCookie, CookieOptions(expires: null));
+            return Respond<AuthTokenDto>(result.Error!);
+        }
+
+        Response.Cookies.Append(RefreshCookie, result.Value.RefreshToken, CookieOptions(result.Value.RefreshTokenExpiresAt));
+        return Ok(ApiResponse.Ok(result.Value.Token));
+    }
+
+    private static CookieOptions CookieOptions(DateTime? expires) => new()
+    {
+        HttpOnly = true,
+        Secure = true, // browsers accept Secure cookies on http://localhost too
+        SameSite = SameSiteMode.Strict,
+        Path = CookiePath,
+        Expires = expires,
+        IsEssential = true,
+    };
+}

@@ -1,0 +1,19 @@
+using {{ dotnet_namespace }}.Domain.Common;
+
+namespace {{ dotnet_namespace }}.Services.Auth;
+
+public static class AuthErrors
+{
+    // Same message for unknown user and wrong password, so user names cannot be probed.
+    public static readonly Error InvalidCredentials =
+        Error.Unauthorized("Auth.InvalidCredentials", "User name or password is incorrect.");
+
+    public static readonly Error LockedOut =
+        Error.Unauthorized("Auth.LockedOut", "Too many failed sign-in attempts. Try again later.");
+
+    public static readonly Error InvalidRefreshToken =
+        Error.Unauthorized("Auth.InvalidRefreshToken", "Session expired. Sign in again.");
+
+    public static readonly Error UserNameTaken =
+        Error.Conflict("Auth.UserNameTaken", "User name is already taken.");
+}

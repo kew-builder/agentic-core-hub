@@ -1,11 +1,15 @@
 import { Routes } from '@angular/router';
-import { autoLoginPartialRoutesGuard } from 'angular-auth-oidc-client';
+import { authGuard } from './core/auth/auth.guard';
 
 export const routes: Routes = [
   {
+    path: 'login',
+    title: 'Sign in',
+    loadComponent: () => import('./features/login/login-page').then((m) => m.LoginPage),
+  },
+  {
     path: '',
-    // Signed-out users are sent to the identity provider's login page and back here.
-    canActivate: [autoLoginPartialRoutesGuard],
+    canActivate: [authGuard],
     loadChildren: () =>
       import('./features/todo-items/todo-items.routes').then((m) => m.todoItemsRoutes),
   },

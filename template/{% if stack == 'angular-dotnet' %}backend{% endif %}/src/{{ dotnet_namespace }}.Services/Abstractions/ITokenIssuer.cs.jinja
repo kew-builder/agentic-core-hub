@@ -1,0 +1,11 @@
+using {{ dotnet_namespace }}.Domain.Entities;
+
+namespace {{ dotnet_namespace }}.Services.Abstractions;
+
+/// <summary>Signs short-lived access tokens (JWT). Implemented in Api from the "Jwt" settings.</summary>
+public interface ITokenIssuer
+{
+    AccessToken Issue(User user);
+}
+
+public sealed record AccessToken(string Token, DateTime ExpiresAt);

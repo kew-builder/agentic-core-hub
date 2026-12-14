@@ -37,9 +37,10 @@ Controllers never touch repositories; services never touch `DbContext` or HTTP.
 {% if include_frontend %}## Errors in the browser
 
 ```
-HttpClient ─▶ OIDC authInterceptor (adds token for /api/ only)
-           ─▶ errorInterceptor: HttpErrorResponse → ApiError (status, message, code, traceId, fieldErrors)
-                 401 → sign in again · 403 → toast · 0/5xx → toast with traceId
+HttpClient ─▶ errorInterceptor (outermost)
+           ─▶ authInterceptor: adds token for /api/ only; on 401 refresh once (cookie) and retry
+           ◀─ errorInterceptor: HttpErrorResponse → ApiError (status, message, code, traceId, fieldErrors)
+                 401 → login page · 403 → toast · 0/5xx → toast with traceId
                  always rethrows
            ─▶ component: 400 → applyServerErrors(form) · 404/409 → message + reload · finally: stop loading
 uncaught ─▶ GlobalErrorHandler (needs provideBrowserGlobalErrorListeners) → console + toast
@@ -52,9 +53,10 @@ uncaught ─▶ GlobalErrorHandler (needs provideBrowserGlobalErrorListeners) �
 - **Ownership is part of every query.** Another user's resource returns 404, so ids cannot be probed.
 - **Audit + concurrency on every table.** `CreatedAt`/`UpdatedAt` set by `AuditInterceptor`;
   `RowVersion` gives optimistic concurrency.
-- **Auth comes from Keycloak (ADR 0003).** The API sets `Authentication:Schemes:Bearer:Authority`
-  (the realm URL) and `ValidAudiences`; locally the realm runs in docker compose.{% if include_frontend %}
-  The browser signs in with OIDC code flow + PKCE and sends the access token to `/api/` only.{% endif %}
+- **The API signs users in itself (ADR 0005).** `POST /api/v1/auth/login` → 15-minute JWT in the
+  body + 7-day refresh token in an HttpOnly cookie; refresh rotates it, reuse revokes all sessions.
+  Users are created with `--create-user`.{% if include_frontend %} The browser keeps the access token in memory
+  and sends it to `/api/` only; a reload gets a new one from the cookie.{% endif %}
 - **Schema scripts:** DbUp runs pending `database/migrations/*.sql` automatically only in Development.
   Deployments run `dotnet <Api>.dll --migrate` once before starting the new version.
 
